@@ -133,6 +133,194 @@ public sealed class AppStartupServiceTests
     }
 
     [Fact]
+    public async Task StopAsync_WhenCancellationCallbackCompletes_StopsPluginWithoutTimeout()
+    {
+        var context = CreateContext();
+        var callbackCount = 0;
+        var autoStartCancellation = GetAutoStartCancellation(context.Service);
+        var plugin = new CancellationCallbackPlugin(
+            "test.shutdown.cancellation-callback",
+            autoStartCancellation.Token,
+            () => Interlocked.Increment(ref callbackCount));
+
+        try
+        {
+            context.Service.Start();
+            var pluginService = Assert.IsAssignableFrom<IPluginService>(
+                context.Service.PluginService);
+            Assert.True(pluginService.AddPlugin(plugin));
+            Assert.True(await pluginService.StartPluginAsync(plugin.Id));
+
+            await context.Service.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.Equal(1, Volatile.Read(ref callbackCount));
+            Assert.Equal(1, plugin.StopCount);
+            Assert.Equal(
+                PluginStatus.Stopped,
+                pluginService.GetPluginStatus(plugin.Id));
+            Assert.DoesNotContain(
+                context.LogService.ErrorMessages,
+                message => message.Contains("超时", StringComparison.Ordinal));
+        }
+        finally
+        {
+            await context.Service.StopAsync();
+            context.Service.Dispose();
+            TryDeleteDirectory(context.TestDirectory);
+        }
+    }
+
+    [Fact]
+    public async Task StopAsync_WhenCancellationCallbackBlocks_StartsStoppingAndEndsWithinBudget()
+    {
+        var shutdownTimeout = TimeSpan.FromMilliseconds(300);
+        var context = CreateContext(
+            (logService, configService, pluginDirectory) => new AppStartupService(
+                logService,
+                pluginDirectory,
+                configService,
+                shutdownTimeout: shutdownTimeout));
+        var autoStartCancellation = GetAutoStartCancellation(context.Service);
+        var plugin = new BlockingCancellationCallbackPlugin(
+            "test.shutdown.blocking-cancellation-callback",
+            autoStartCancellation.Token);
+
+        try
+        {
+            context.Service.Start();
+            var pluginService = Assert.IsAssignableFrom<IPluginService>(
+                context.Service.PluginService);
+            Assert.True(pluginService.AddPlugin(plugin));
+            Assert.True(await pluginService.StartPluginAsync(plugin.Id));
+
+            var stopwatch = Stopwatch.StartNew();
+            await context.Service.StopAsync().WaitAsync(TimeSpan.FromSeconds(3));
+            stopwatch.Stop();
+
+            Assert.True(
+                stopwatch.Elapsed < TimeSpan.FromSeconds(2),
+                $"退出等待超过总预算过多：{stopwatch.Elapsed}。");
+            await plugin.CallbackStarted.WaitAsync(TimeSpan.FromSeconds(1));
+            Assert.Equal(1, plugin.StopCount);
+            Assert.Equal(
+                PluginStatus.Stopped,
+                pluginService.GetPluginStatus(plugin.Id));
+            Assert.Contains(
+                context.LogService.ErrorMessages,
+                message => message.Contains("退出等待超时", StringComparison.Ordinal)
+                    && message.Contains(
+                        "取消自动启动任务尚未结束：是",
+                        StringComparison.Ordinal));
+        }
+        finally
+        {
+            plugin.ReleaseCancellationCallback();
+            await context.Service.StopAsync();
+            context.Service.Dispose();
+            TryDeleteDirectory(context.TestDirectory);
+        }
+    }
+
+    [Fact]
+    public async Task StopAsync_WhenCancellationCallbackBlocks_ObservesCompletionAndDisposesSource()
+    {
+        var shutdownTimeout = TimeSpan.FromMilliseconds(300);
+        var context = CreateContext(
+            (logService, configService, pluginDirectory) => new AppStartupService(
+                logService,
+                pluginDirectory,
+                configService,
+                shutdownTimeout: shutdownTimeout));
+        var autoStartCancellation = GetAutoStartCancellation(context.Service);
+        var plugin = new BlockingCancellationCallbackPlugin(
+            "test.shutdown.released-cancellation-callback",
+            autoStartCancellation.Token);
+
+        try
+        {
+            context.Service.Start();
+            var pluginService = Assert.IsAssignableFrom<IPluginService>(
+                context.Service.PluginService);
+            Assert.True(pluginService.AddPlugin(plugin));
+            Assert.True(await pluginService.StartPluginAsync(plugin.Id));
+
+            await context.Service.StopAsync().WaitAsync(TimeSpan.FromSeconds(3));
+            await plugin.CallbackStarted.WaitAsync(TimeSpan.FromSeconds(1));
+            var cancellationTask =
+                GetAutoStartCancellationTask(context.Service);
+
+            Assert.False(cancellationTask.IsCompleted);
+
+            // 模拟应用在超时后继续 Dispose；令牌源必须等后台取消任务结束后释放。
+            context.Service.Dispose();
+            plugin.ReleaseCancellationCallback();
+
+            await cancellationTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.True(cancellationTask.IsCompletedSuccessfully);
+            await plugin.CallbackCompleted.WaitAsync(TimeSpan.FromSeconds(1));
+            await WaitForCancellationDisposalAsync(autoStartCancellation);
+        }
+        finally
+        {
+            plugin.ReleaseCancellationCallback();
+            await context.Service.StopAsync();
+            context.Service.Dispose();
+            TryDeleteDirectory(context.TestDirectory);
+        }
+    }
+
+    [Fact]
+    public async Task StopAsync_WhenCancellationCallbackThrows_LogsAndStopsOtherPlugins()
+    {
+        var context = CreateContext();
+        var autoStartCancellation = GetAutoStartCancellation(context.Service);
+        var exceptionPlugin = new CancellationCallbackPlugin(
+            "test.shutdown.throwing-cancellation-callback",
+            autoStartCancellation.Token,
+            () => throw new InvalidOperationException(
+                "测试取消回调异常。"));
+        var otherPlugin =
+            new RecordingStopPlugin("test.shutdown.after-callback-exception");
+
+        try
+        {
+            context.Service.Start();
+            var pluginService = Assert.IsAssignableFrom<IPluginService>(
+                context.Service.PluginService);
+            Assert.True(pluginService.AddPlugin(exceptionPlugin));
+            Assert.True(pluginService.AddPlugin(otherPlugin));
+            Assert.True(await pluginService.StartPluginAsync(exceptionPlugin.Id));
+            Assert.True(await pluginService.StartPluginAsync(otherPlugin.Id));
+
+            await context.Service.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.Equal(
+                PluginStatus.Stopped,
+                pluginService.GetPluginStatus(exceptionPlugin.Id));
+            Assert.Equal(
+                PluginStatus.Stopped,
+                pluginService.GetPluginStatus(otherPlugin.Id));
+            Assert.Equal(1, exceptionPlugin.StopCount);
+            Assert.Equal(1, otherPlugin.StopCount);
+            Assert.Contains(
+                context.LogService.ErrorMessages,
+                message => message.Contains(
+                        "停止应用时取消插件自动启动批次失败",
+                        StringComparison.Ordinal)
+                    && message.Contains(
+                        "测试取消回调异常",
+                        StringComparison.Ordinal));
+        }
+        finally
+        {
+            await context.Service.StopAsync();
+            context.Service.Dispose();
+            TryDeleteDirectory(context.TestDirectory);
+        }
+    }
+
+    [Fact]
     public async Task StopAsync_AfterAutoStartCompletes_StopsAutoStartedPlugin()
     {
         var context = CreateContext();
@@ -700,6 +888,19 @@ public sealed class AppStartupServiceTests
             ?? throw new InvalidOperationException("自动启动取消令牌源为空。"));
     }
 
+    private static Task GetAutoStartCancellationTask(
+        AppStartupService service)
+    {
+        var field = typeof(AppStartupService).GetField(
+            "_autoStartCancellationRunTask",
+            BindingFlags.Instance | BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException(
+                "无法定位后台自动启动取消任务。");
+
+        return (Task)(field.GetValue(service)
+            ?? throw new InvalidOperationException("后台自动启动取消任务为空。"));
+    }
+
     private static void TryDeleteDirectory(string directory)
     {
         try
@@ -883,6 +1084,100 @@ public sealed class AppStartupServiceTests
             {
                 await Task.Delay(stopDelay).ConfigureAwait(false);
             }
+        }
+    }
+
+    private sealed class CancellationCallbackPlugin : IPlugin
+    {
+        private readonly CancellationToken _callbackCancellation;
+        private readonly Action _callback;
+        private int _stopCount;
+
+        public CancellationCallbackPlugin(
+            string id,
+            CancellationToken callbackCancellation,
+            Action callback)
+        {
+            Id = id;
+            _callbackCancellation = callbackCancellation;
+            _callback = callback;
+        }
+
+        public string Id { get; }
+
+        public string Name => Id;
+
+        public bool AutoStart => false;
+
+        public int StopCount => Volatile.Read(ref _stopCount);
+
+        public Task StartAsync(CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            _callbackCancellation.Register(_callback);
+            return Task.CompletedTask;
+        }
+
+        public Task StopAsync()
+        {
+            Interlocked.Increment(ref _stopCount);
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class BlockingCancellationCallbackPlugin : IPlugin
+    {
+        private readonly CancellationToken _callbackCancellation;
+        private readonly TaskCompletionSource _callbackStarted =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _callbackRelease =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _callbackCompleted =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _stopCount;
+
+        public BlockingCancellationCallbackPlugin(
+            string id,
+            CancellationToken callbackCancellation)
+        {
+            Id = id;
+            _callbackCancellation = callbackCancellation;
+        }
+
+        public string Id { get; }
+
+        public string Name => Id;
+
+        public bool AutoStart => false;
+
+        public Task CallbackStarted => _callbackStarted.Task;
+
+        public Task CallbackCompleted => _callbackCompleted.Task;
+
+        public int StopCount => Volatile.Read(ref _stopCount);
+
+        public Task StartAsync(CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            _callbackCancellation.Register(
+                () =>
+                {
+                    _callbackStarted.TrySetResult();
+                    _callbackRelease.Task.GetAwaiter().GetResult();
+                    _callbackCompleted.TrySetResult();
+                });
+            return Task.CompletedTask;
+        }
+
+        public Task StopAsync()
+        {
+            Interlocked.Increment(ref _stopCount);
+            return Task.CompletedTask;
+        }
+
+        public void ReleaseCancellationCallback()
+        {
+            _callbackRelease.TrySetResult();
         }
     }
 

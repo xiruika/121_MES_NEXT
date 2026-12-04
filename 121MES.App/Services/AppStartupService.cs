@@ -25,6 +25,7 @@ internal sealed class AppStartupService : IDisposable
     private IConfigService? _configService;
     private PluginManager? _pluginManager;
     private Task _autoStartTask = Task.CompletedTask;
+    private Task? _autoStartCancellationRunTask;
     private Task? _stopTask;
     private StartupState _startupState;
     private bool _autoStartWasStarted;
@@ -221,10 +222,13 @@ internal sealed class AppStartupService : IDisposable
 
             _stopRequested = true;
             _startupState = StartupState.Stopped;
+            var stopwatch = Stopwatch.StartNew();
+            var cancellationTask = EnsureAutoStartCancellationStartedLocked();
             _stopTask = StopCoreAsync(
+                cancellationTask,
                 _autoStartTask,
                 _pluginManager,
-                _autoStartCancellation);
+                stopwatch);
             return _stopTask;
         }
     }
@@ -232,6 +236,7 @@ internal sealed class AppStartupService : IDisposable
     public void Dispose()
     {
         CancellationTokenSource autoStartCancellation;
+        Task autoStartCancellationRunTask;
         Task autoStartTask;
         Task? stopTask;
 
@@ -245,26 +250,20 @@ internal sealed class AppStartupService : IDisposable
             _stopRequested = true;
             _startupState = StartupState.Stopped;
             autoStartCancellation = _autoStartCancellation;
+            autoStartCancellationRunTask =
+                EnsureAutoStartCancellationStartedLocked();
             autoStartTask = _autoStartTask;
             stopTask = _stopTask;
         }
 
-        try
-        {
-            autoStartCancellation.Cancel();
-        }
-        catch (Exception exception)
-        {
-            _logService.Error(
-                "释放应用启动服务时取消自动启动任务失败。",
-                exception);
-        }
-
-        // 超时退出后自动启动任务可能仍在运行。只有确认任务已经结束时
-        // 才能释放它仍在使用的取消令牌源。
+        // 超时退出后自动启动任务或取消回调可能仍在运行。只有确认这些任务
+        // 都已经结束后，才能释放取消令牌源。
         var completion = stopTask is null
-            ? autoStartTask
-            : Task.WhenAll(autoStartTask, stopTask);
+            ? Task.WhenAll(autoStartTask, autoStartCancellationRunTask)
+            : Task.WhenAll(
+                autoStartTask,
+                autoStartCancellationRunTask,
+                stopTask);
 
         if (completion.IsCompleted)
         {
@@ -302,33 +301,27 @@ internal sealed class AppStartupService : IDisposable
     }
 
     private async Task StopCoreAsync(
+        Task autoStartCancellationTask,
         Task autoStartTask,
         PluginManager? pluginManager,
-        CancellationTokenSource autoStartCancellation)
+        Stopwatch stopwatch)
     {
-        // OnExit cannot be asynchronous. Yield before cancelling callbacks and
-        // stopping plugins so synchronous waiting on the UI thread cannot deadlock.
+        // OnExit cannot be asynchronous. Yield before starting plugin stop tasks
+        // so synchronous waiting on the UI thread cannot deadlock.
         await Task.CompletedTask
             .ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
-
-        var stopwatch = Stopwatch.StartNew();
-
-        try
-        {
-            autoStartCancellation.Cancel();
-        }
-        catch (Exception exception)
-        {
-            _logService.Error(
-                "停止应用时取消插件自动启动批次失败。",
-                exception);
-        }
 
         // 在独立任务中立即启动全部插件的停止流程，避免某个插件在
         // StopAsync 中同步阻塞时阻止退出协调器进入超时等待。
         var stopAllTask = pluginManager is null
             ? null
             : Task.Run(pluginManager.StopAllPluginsAsync);
+
+        var cancellationCompleted = await WaitForTaskAsync(
+                autoStartCancellationTask,
+                stopwatch,
+                "取消自动启动任务")
+            .ConfigureAwait(false);
 
         var autoStartCompleted = await WaitForTaskAsync(
                 autoStartTask,
@@ -346,12 +339,22 @@ internal sealed class AppStartupService : IDisposable
                 .ConfigureAwait(false);
         }
 
-        if (!autoStartCompleted || !stopAllCompleted)
+        if (!cancellationCompleted
+            || !autoStartCompleted
+            || !stopAllCompleted)
         {
             LogShutdownTimeout(
+                cancellationCompleted,
                 autoStartCompleted,
                 stopAllCompleted,
                 pluginManager);
+        }
+
+        if (!cancellationCompleted)
+        {
+            ObserveLateTask(
+                autoStartCancellationTask,
+                "取消自动启动任务");
         }
 
         if (!autoStartCompleted)
@@ -384,6 +387,7 @@ internal sealed class AppStartupService : IDisposable
         }
         catch (TimeoutException)
         {
+            LogTaskFailureIfNeeded(task, description);
             return task.IsCompleted;
         }
         catch (Exception exception)
@@ -394,6 +398,7 @@ internal sealed class AppStartupService : IDisposable
     }
 
     private void LogShutdownTimeout(
+        bool cancellationCompleted,
         bool autoStartCompleted,
         bool stopAllCompleted,
         PluginManager? pluginManager)
@@ -403,6 +408,8 @@ internal sealed class AppStartupService : IDisposable
 
         _logService.Error(
             $"退出等待超时（总预算 {_shutdownTimeout.TotalSeconds:0.###} 秒）。"
+            + $"取消自动启动任务尚未结束："
+            + $"{(cancellationCompleted ? "否" : "是")}；"
             + $"自动启动任务尚未结束：{(!autoStartCompleted ? "是" : "否")}；"
             + $"插件停止任务尚未结束：{(!stopAllCompleted ? "是" : "否")}；"
             + $"仍处于 Starting 的插件："
@@ -413,6 +420,33 @@ internal sealed class AppStartupService : IDisposable
             + $"{FormatPluginsByStatus(statuses, PluginStatus.Stopping)}。"
             + "宿主结束退出等待；未完成的停止任务不会被取消，"
             + "插件状态保持为停止任务当前的实际状态。");
+    }
+
+    private Task EnsureAutoStartCancellationStartedLocked()
+    {
+        if (_autoStartCancellationRunTask is not null)
+        {
+            return _autoStartCancellationRunTask;
+        }
+
+        _autoStartCancellationRunTask = Task.Run(
+            () => CancelAutoStart(_autoStartCancellation));
+        return _autoStartCancellationRunTask;
+    }
+
+    private void CancelAutoStart(
+        CancellationTokenSource autoStartCancellation)
+    {
+        try
+        {
+            autoStartCancellation.Cancel();
+        }
+        catch (Exception exception)
+        {
+            _logService.Error(
+                "停止应用时取消插件自动启动批次失败。",
+                exception);
+        }
     }
 
     private static string FormatPluginsByStatus(
