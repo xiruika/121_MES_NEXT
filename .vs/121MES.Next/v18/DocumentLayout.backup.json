@@ -1,0 +1,259 @@
+{
+  "Version": 1,
+  "WorkspaceRootPath": "E:\\\u4EE3\u7801\\CSharpProjects\\121MES.Next\\",
+  "Documents": [
+    {
+      "AbsoluteMoniker": "D:0:0:{CC767967-ADFE-4144-99E3-D478838F7240}|121MES.App\\121MES.App.csproj|e:\\\u4EE3\u7801\\csharpprojects\\121mes.next\\121mes.app\\views\\mainwindow.xaml||{F11ACC28-31D1-4C80-A34B-F4E09D3D753C}",
+      "RelativeMoniker": "D:0:0:{CC767967-ADFE-4144-99E3-D478838F7240}|121MES.App\\121MES.App.csproj|solutionrelative:121mes.app\\views\\mainwindow.xaml||{F11ACC28-31D1-4C80-A34B-F4E09D3D753C}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{CC767967-ADFE-4144-99E3-D478838F7240}|121MES.App\\121MES.App.csproj|e:\\\u4EE3\u7801\\csharpprojects\\121mes.next\\121mes.app\\services\\pluginmanager.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{CC767967-ADFE-4144-99E3-D478838F7240}|121MES.App\\121MES.App.csproj|solutionrelative:121mes.app\\services\\pluginmanager.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{CC767967-ADFE-4144-99E3-D478838F7240}|121MES.App\\121MES.App.csproj|e:\\\u4EE3\u7801\\csharpprojects\\121mes.next\\121mes.app\\services\\pluginloadcontext.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{CC767967-ADFE-4144-99E3-D478838F7240}|121MES.App\\121MES.App.csproj|solutionrelative:121mes.app\\services\\pluginloadcontext.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{CC767967-ADFE-4144-99E3-D478838F7240}|121MES.App\\121MES.App.csproj|e:\\\u4EE3\u7801\\csharpprojects\\121mes.next\\121mes.app\\services\\pluginstatus.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{CC767967-ADFE-4144-99E3-D478838F7240}|121MES.App\\121MES.App.csproj|solutionrelative:121mes.app\\services\\pluginstatus.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{CC767967-ADFE-4144-99E3-D478838F7240}|121MES.App\\121MES.App.csproj|e:\\\u4EE3\u7801\\csharpprojects\\121mes.next\\121mes.app\\services\\plugincontext.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{CC767967-ADFE-4144-99E3-D478838F7240}|121MES.App\\121MES.App.csproj|solutionrelative:121mes.app\\services\\plugincontext.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{CC767967-ADFE-4144-99E3-D478838F7240}|121MES.App\\121MES.App.csproj|e:\\\u4EE3\u7801\\csharpprojects\\121mes.next\\121mes.app\\services\\filelogservice.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{CC767967-ADFE-4144-99E3-D478838F7240}|121MES.App\\121MES.App.csproj|solutionrelative:121mes.app\\services\\filelogservice.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{CC767967-ADFE-4144-99E3-D478838F7240}|121MES.App\\121MES.App.csproj|e:\\\u4EE3\u7801\\csharpprojects\\121mes.next\\121mes.app\\services\\configservice.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{CC767967-ADFE-4144-99E3-D478838F7240}|121MES.App\\121MES.App.csproj|solutionrelative:121mes.app\\services\\configservice.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{715A13E1-E776-4E25-BE1B-F4C56B3D6D22}|121MES.Contracts\\121MES.Contracts.csproj|e:\\\u4EE3\u7801\\csharpprojects\\121mes.next\\121mes.contracts\\configuration\\iconfigservice.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{715A13E1-E776-4E25-BE1B-F4C56B3D6D22}|121MES.Contracts\\121MES.Contracts.csproj|solutionrelative:121mes.contracts\\configuration\\iconfigservice.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{715A13E1-E776-4E25-BE1B-F4C56B3D6D22}|121MES.Contracts\\121MES.Contracts.csproj|e:\\\u4EE3\u7801\\csharpprojects\\121mes.next\\121mes.contracts\\logging\\ilogservice.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{715A13E1-E776-4E25-BE1B-F4C56B3D6D22}|121MES.Contracts\\121MES.Contracts.csproj|solutionrelative:121mes.contracts\\logging\\ilogservice.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{715A13E1-E776-4E25-BE1B-F4C56B3D6D22}|121MES.Contracts\\121MES.Contracts.csproj|e:\\\u4EE3\u7801\\csharpprojects\\121mes.next\\121mes.contracts\\iplugin.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{715A13E1-E776-4E25-BE1B-F4C56B3D6D22}|121MES.Contracts\\121MES.Contracts.csproj|solutionrelative:121mes.contracts\\iplugin.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{715A13E1-E776-4E25-BE1B-F4C56B3D6D22}|121MES.Contracts\\121MES.Contracts.csproj|e:\\\u4EE3\u7801\\csharpprojects\\121mes.next\\121mes.contracts\\iplugincontext.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{715A13E1-E776-4E25-BE1B-F4C56B3D6D22}|121MES.Contracts\\121MES.Contracts.csproj|solutionrelative:121mes.contracts\\iplugincontext.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{CC767967-ADFE-4144-99E3-D478838F7240}|121MES.App\\121MES.App.csproj|e:\\\u4EE3\u7801\\csharpprojects\\121mes.next\\121mes.app\\viewmodels\\mainwindowviewmodel.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{CC767967-ADFE-4144-99E3-D478838F7240}|121MES.App\\121MES.App.csproj|solutionrelative:121mes.app\\viewmodels\\mainwindowviewmodel.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{B4E50EE4-AD38-4EB1-B518-68A486DA9598}|121MES.Tests\\121MES.Tests.csproj|e:\\\u4EE3\u7801\\csharpprojects\\121mes.next\\121mes.tests\\filelogservicetests.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{B4E50EE4-AD38-4EB1-B518-68A486DA9598}|121MES.Tests\\121MES.Tests.csproj|solutionrelative:121mes.tests\\filelogservicetests.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{B4E50EE4-AD38-4EB1-B518-68A486DA9598}|121MES.Tests\\121MES.Tests.csproj|e:\\\u4EE3\u7801\\csharpprojects\\121mes.next\\121mes.tests\\configservicetests.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{B4E50EE4-AD38-4EB1-B518-68A486DA9598}|121MES.Tests\\121MES.Tests.csproj|solutionrelative:121mes.tests\\configservicetests.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+    }
+  ],
+  "DocumentGroupContainers": [
+    {
+      "Orientation": 0,
+      "VerticalTabListWidth": 256,
+      "DocumentGroups": [
+        {
+          "DockedWidth": 200,
+          "SelectedChildIndex": 5,
+          "Children": [
+            {
+              "$type": "Document",
+              "DocumentIndex": 3,
+              "Title": "PluginStatus.cs",
+              "DocumentMoniker": "E:\\\u4EE3\u7801\\CSharpProjects\\121MES.Next\\121MES.App\\Services\\PluginStatus.cs",
+              "RelativeDocumentMoniker": "121MES.App\\Services\\PluginStatus.cs",
+              "ToolTip": "E:\\\u4EE3\u7801\\CSharpProjects\\121MES.Next\\121MES.App\\Services\\PluginStatus.cs",
+              "RelativeToolTip": "121MES.App\\Services\\PluginStatus.cs",
+              "ViewState": "AgIAAAwAAAAAAAAAAAAowAAAAAAAAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-12-04T03:30:29.093Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 1,
+              "Title": "PluginManager.cs",
+              "DocumentMoniker": "E:\\\u4EE3\u7801\\CSharpProjects\\121MES.Next\\121MES.App\\Services\\PluginManager.cs",
+              "RelativeDocumentMoniker": "121MES.App\\Services\\PluginManager.cs",
+              "ToolTip": "E:\\\u4EE3\u7801\\CSharpProjects\\121MES.Next\\121MES.App\\Services\\PluginManager.cs",
+              "RelativeToolTip": "121MES.App\\Services\\PluginManager.cs",
+              "ViewState": "AgIAABcCAAAAAAAAAAAxwCkCAAAAAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-12-04T03:30:12.25Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Bookmark",
+              "Name": "ST:0:0:{3ae79031-e1bc-11d0-8f78-00a0c9110057}"
+            },
+            {
+              "$type": "Bookmark",
+              "Name": "ST:0:0:{1c4feeaa-4718-4aa9-859d-94ce25d182ba}"
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 2,
+              "Title": "PluginLoadContext.cs",
+              "DocumentMoniker": "E:\\\u4EE3\u7801\\CSharpProjects\\121MES.Next\\121MES.App\\Services\\PluginLoadContext.cs",
+              "RelativeDocumentMoniker": "121MES.App\\Services\\PluginLoadContext.cs",
+              "ToolTip": "E:\\\u4EE3\u7801\\CSharpProjects\\121MES.Next\\121MES.App\\Services\\PluginLoadContext.cs",
+              "RelativeToolTip": "121MES.App\\Services\\PluginLoadContext.cs",
+              "ViewState": "AgIAACwAAAAAAAAAAADwvwAAAAAAAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-12-04T03:30:12.533Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 0,
+              "Title": "MainWindow.xaml",
+              "DocumentMoniker": "E:\\\u4EE3\u7801\\CSharpProjects\\121MES.Next\\121MES.App\\Views\\MainWindow.xaml",
+              "RelativeDocumentMoniker": "121MES.App\\Views\\MainWindow.xaml",
+              "ToolTip": "E:\\\u4EE3\u7801\\CSharpProjects\\121MES.Next\\121MES.App\\Views\\MainWindow.xaml",
+              "RelativeToolTip": "121MES.App\\Views\\MainWindow.xaml",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.003549|",
+              "WhenOpened": "2026-12-04T02:46:30.559Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 4,
+              "Title": "PluginContext.cs",
+              "DocumentMoniker": "E:\\\u4EE3\u7801\\CSharpProjects\\121MES.Next\\121MES.App\\Services\\PluginContext.cs",
+              "RelativeDocumentMoniker": "121MES.App\\Services\\PluginContext.cs",
+              "ToolTip": "E:\\\u4EE3\u7801\\CSharpProjects\\121MES.Next\\121MES.App\\Services\\PluginContext.cs",
+              "RelativeToolTip": "121MES.App\\Services\\PluginContext.cs",
+              "ViewState": "AgIAADUAAAAAAAAAAAA8wAAAAAAAAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-12-04T03:30:09.973Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 7,
+              "Title": "IConfigService.cs",
+              "DocumentMoniker": "E:\\\u4EE3\u7801\\CSharpProjects\\121MES.Next\\121MES.Contracts\\Configuration\\IConfigService.cs",
+              "RelativeDocumentMoniker": "121MES.Contracts\\Configuration\\IConfigService.cs",
+              "ToolTip": "E:\\\u4EE3\u7801\\CSharpProjects\\121MES.Next\\121MES.Contracts\\Configuration\\IConfigService.cs",
+              "RelativeToolTip": "121MES.Contracts\\Configuration\\IConfigService.cs",
+              "ViewState": "AgIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-12-04T03:24:49.891Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 12,
+              "Title": "FileLogServiceTests.cs",
+              "DocumentMoniker": "E:\\\u4EE3\u7801\\CSharpProjects\\121MES.Next\\121MES.Tests\\FileLogServiceTests.cs",
+              "RelativeDocumentMoniker": "121MES.Tests\\FileLogServiceTests.cs",
+              "ToolTip": "E:\\\u4EE3\u7801\\CSharpProjects\\121MES.Next\\121MES.Tests\\FileLogServiceTests.cs",
+              "RelativeToolTip": "121MES.Tests\\FileLogServiceTests.cs",
+              "ViewState": "AgIAAAAAAAAAAAAAAAAAAA4AAAAiAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-12-04T02:57:18.973Z"
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 6,
+              "Title": "ConfigService.cs",
+              "DocumentMoniker": "E:\\\u4EE3\u7801\\CSharpProjects\\121MES.Next\\121MES.App\\Services\\ConfigService.cs",
+              "RelativeDocumentMoniker": "121MES.App\\Services\\ConfigService.cs",
+              "ToolTip": "E:\\\u4EE3\u7801\\CSharpProjects\\121MES.Next\\121MES.App\\Services\\ConfigService.cs",
+              "RelativeToolTip": "121MES.App\\Services\\ConfigService.cs",
+              "ViewState": "AgIAAHEAAAAAAAAAAAAkwAAAAAAAAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-12-04T02:46:43.695Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 5,
+              "Title": "FileLogService.cs",
+              "DocumentMoniker": "E:\\\u4EE3\u7801\\CSharpProjects\\121MES.Next\\121MES.App\\Services\\FileLogService.cs",
+              "RelativeDocumentMoniker": "121MES.App\\Services\\FileLogService.cs",
+              "ToolTip": "E:\\\u4EE3\u7801\\CSharpProjects\\121MES.Next\\121MES.App\\Services\\FileLogService.cs",
+              "RelativeToolTip": "121MES.App\\Services\\FileLogService.cs",
+              "ViewState": "AgIAAMIAAAAAAAAAAAAQwCIAAAAqAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-12-04T02:46:51.069Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 9,
+              "Title": "IPlugin.cs",
+              "DocumentMoniker": "E:\\\u4EE3\u7801\\CSharpProjects\\121MES.Next\\121MES.Contracts\\IPlugin.cs",
+              "RelativeDocumentMoniker": "121MES.Contracts\\IPlugin.cs",
+              "ToolTip": "E:\\\u4EE3\u7801\\CSharpProjects\\121MES.Next\\121MES.Contracts\\IPlugin.cs",
+              "RelativeToolTip": "121MES.Contracts\\IPlugin.cs",
+              "ViewState": "AgIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-12-04T03:11:41.364Z"
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 10,
+              "Title": "IPluginContext.cs",
+              "DocumentMoniker": "E:\\\u4EE3\u7801\\CSharpProjects\\121MES.Next\\121MES.Contracts\\IPluginContext.cs",
+              "RelativeDocumentMoniker": "121MES.Contracts\\IPluginContext.cs",
+              "ToolTip": "E:\\\u4EE3\u7801\\CSharpProjects\\121MES.Next\\121MES.Contracts\\IPluginContext.cs",
+              "RelativeToolTip": "121MES.Contracts\\IPluginContext.cs",
+              "ViewState": "AgIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-12-04T03:11:48.761Z"
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 8,
+              "Title": "ILogService.cs",
+              "DocumentMoniker": "E:\\\u4EE3\u7801\\CSharpProjects\\121MES.Next\\121MES.Contracts\\Logging\\ILogService.cs",
+              "RelativeDocumentMoniker": "121MES.Contracts\\Logging\\ILogService.cs",
+              "ToolTip": "E:\\\u4EE3\u7801\\CSharpProjects\\121MES.Next\\121MES.Contracts\\Logging\\ILogService.cs",
+              "RelativeToolTip": "121MES.Contracts\\Logging\\ILogService.cs",
+              "ViewState": "AgIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-12-04T03:24:48.599Z"
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 13,
+              "Title": "ConfigServiceTests.cs",
+              "DocumentMoniker": "E:\\\u4EE3\u7801\\CSharpProjects\\121MES.Next\\121MES.Tests\\ConfigServiceTests.cs",
+              "RelativeDocumentMoniker": "121MES.Tests\\ConfigServiceTests.cs",
+              "ToolTip": "E:\\\u4EE3\u7801\\CSharpProjects\\121MES.Next\\121MES.Tests\\ConfigServiceTests.cs",
+              "RelativeToolTip": "121MES.Tests\\ConfigServiceTests.cs",
+              "ViewState": "AgIAAAAAAAAAAAAAAAAAAAcAAAAUAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-12-04T02:57:14.648Z"
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 11,
+              "Title": "MainWindowViewModel.cs",
+              "DocumentMoniker": "E:\\\u4EE3\u7801\\CSharpProjects\\121MES.Next\\121MES.App\\ViewModels\\MainWindowViewModel.cs",
+              "RelativeDocumentMoniker": "121MES.App\\ViewModels\\MainWindowViewModel.cs",
+              "ToolTip": "E:\\\u4EE3\u7801\\CSharpProjects\\121MES.Next\\121MES.App\\ViewModels\\MainWindowViewModel.cs",
+              "RelativeToolTip": "121MES.App\\ViewModels\\MainWindowViewModel.cs",
+              "ViewState": "AgIAAAAAAAAAAAAAAAAAABsAAAAaAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-12-04T02:49:37.299Z"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "runtimeTarget": {
+    "name": ".NETCoreApp,Version=v10.0",
+    "signature": ""
+  },
+  "compilationOptions": {},
+  "targets": {
+    ".NETCoreApp,Version=v10.0": {
+      "121MES.SamplePlugin/1.0.0": {
+        "runtime": {
+          "121MES.SamplePlugin.dll": {}
+        }
+      }
+    }
+  },
+  "libraries": {
+    "121MES.SamplePlugin/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    }
+  }
+}

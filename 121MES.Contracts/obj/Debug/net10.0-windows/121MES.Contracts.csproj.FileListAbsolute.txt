@@ -1,0 +1,11 @@
+E:\代码\CSharpProjects\121MES.Next\121MES.Contracts\bin\Debug\net10.0-windows\121MES.Contracts.deps.json
+E:\代码\CSharpProjects\121MES.Next\121MES.Contracts\bin\Debug\net10.0-windows\121MES.Contracts.dll
+E:\代码\CSharpProjects\121MES.Next\121MES.Contracts\bin\Debug\net10.0-windows\121MES.Contracts.pdb
+E:\代码\CSharpProjects\121MES.Next\121MES.Contracts\obj\Debug\net10.0-windows\121MES.Contracts.GeneratedMSBuildEditorConfig.editorconfig
+E:\代码\CSharpProjects\121MES.Next\121MES.Contracts\obj\Debug\net10.0-windows\121MES.Contracts.AssemblyInfoInputs.cache
+E:\代码\CSharpProjects\121MES.Next\121MES.Contracts\obj\Debug\net10.0-windows\121MES.Contracts.AssemblyInfo.cs
+E:\代码\CSharpProjects\121MES.Next\121MES.Contracts\obj\Debug\net10.0-windows\121MES.Contracts.csproj.CoreCompileInputs.cache
+E:\代码\CSharpProjects\121MES.Next\121MES.Contracts\obj\Debug\net10.0-windows\121MES.Contracts.dll
+E:\代码\CSharpProjects\121MES.Next\121MES.Contracts\obj\Debug\net10.0-windows\refint\121MES.Contracts.dll
+E:\代码\CSharpProjects\121MES.Next\121MES.Contracts\obj\Debug\net10.0-windows\121MES.Contracts.pdb
+E:\代码\CSharpProjects\121MES.Next\121MES.Contracts\obj\Debug\net10.0-windows\ref\121MES.Contracts.dll

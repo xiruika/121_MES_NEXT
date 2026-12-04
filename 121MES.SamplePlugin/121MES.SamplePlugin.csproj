@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RootNamespace>Mes121.SamplePlugin</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <UseWPF>true</UseWPF>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\121MES.Contracts\121MES.Contracts.csproj">
+      <Private>false</Private>
+    </ProjectReference>
+  </ItemGroup>
+
+  <Target Name="CopySamplePluginToApp" AfterTargets="Build">
+    <PropertyGroup>
+      <SamplePluginDeployDirectory>$(MSBuildThisFileDirectory)..\121MES.App\bin\$(Configuration)\$(TargetFramework)\Plugins\SamplePlugin\</SamplePluginDeployDirectory>
+    </PropertyGroup>
+
+    <MakeDir Directories="$(SamplePluginDeployDirectory)" />
+
+    <ItemGroup>
+      <SamplePluginFiles Include="$(TargetPath)" />
+      <SamplePluginFiles Include="$(TargetDir)$(TargetName).deps.json"
+                         Condition="Exists('$(TargetDir)$(TargetName).deps.json')" />
+    </ItemGroup>
+
+    <Copy SourceFiles="@(SamplePluginFiles)"
+          DestinationFolder="$(SamplePluginDeployDirectory)"
+          SkipUnchangedFiles="true" />
+  </Target>
+
+</Project>

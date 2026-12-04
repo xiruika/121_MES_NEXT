@@ -1,0 +1,188 @@
+<Window x:Class="Mes121.App.Views.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:viewModels="clr-namespace:Mes121.App.ViewModels"
+        mc:Ignorable="d"
+        Title="{Binding SystemName}"
+        Width="1040"
+        Height="680"
+        MinWidth="760"
+        MinHeight="480"
+        WindowStartupLocation="CenterScreen"
+        Background="#F3F6FA">
+    <Window.Resources>
+        <DataTemplate DataType="{x:Type viewModels:PluginContentPlaceholder}">
+            <Border Padding="40"
+                    Background="White"
+                    BorderBrush="#DDE5EF"
+                    BorderThickness="1"
+                    CornerRadius="10">
+                <StackPanel MaxWidth="480"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center">
+                    <TextBlock HorizontalAlignment="Center"
+                               FontSize="22"
+                               FontWeight="SemiBold"
+                               Foreground="#17324D"
+                               Text="插件界面" />
+                    <TextBlock Margin="0,12,0,0"
+                               HorizontalAlignment="Center"
+                               FontSize="14"
+                               Foreground="#7A8DA0"
+                               Text="{Binding Message}"
+                               TextAlignment="Center"
+                               TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+    </Window.Resources>
+
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="260" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <Border Padding="22"
+                Background="#17324D">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Top">
+                    <TextBlock FontSize="20"
+                               FontWeight="SemiBold"
+                               Foreground="White"
+                               Text="{Binding SystemName}" />
+                    <TextBlock Margin="0,30,0,10"
+                               FontSize="13"
+                               FontWeight="SemiBold"
+                               Foreground="#9FB5C9"
+                               Text="插件菜单" />
+                </StackPanel>
+
+                <Grid>
+                    <ListBox x:Name="PluginList"
+                             AutomationProperties.AutomationId="PluginList"
+                             Background="Transparent"
+                             BorderThickness="0"
+                             ItemsSource="{Binding PluginItems}"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             SelectedItem="{Binding SelectedPlugin, Mode=TwoWay}">
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="{x:Type ListBoxItem}">
+                                <Setter Property="Margin" Value="0,2" />
+                                <Setter Property="Padding" Value="12,10" />
+                                <Setter Property="Foreground" Value="#DCE8F3" />
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock FontSize="15"
+                                           Text="{Binding Name}"
+                                           TextTrimming="CharacterEllipsis" />
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+
+                    <TextBlock FontSize="14"
+                               Foreground="#9FB5C9"
+                               IsHitTestVisible="False"
+                               Text="暂无插件"
+                               TextAlignment="Center">
+                        <TextBlock.Style>
+                            <Style TargetType="{x:Type TextBlock}">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding HasPlugins}" Value="False">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                </Grid>
+            </DockPanel>
+        </Border>
+
+        <Grid Grid.Column="1">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <Border Padding="24,16"
+                    Background="White"
+                    BorderBrush="#DDE5EF"
+                    BorderThickness="0,0,0,1">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock AutomationProperties.AutomationId="SelectedPluginName"
+                                   FontSize="20"
+                                   FontWeight="SemiBold"
+                                   Foreground="#17324D"
+                                   Text="{Binding SelectedPlugin.Name, TargetNullValue=暂无选中插件, FallbackValue=暂无选中插件}" />
+                        <StackPanel Margin="0,5,0,0"
+                                    Orientation="Horizontal">
+                            <TextBlock FontSize="13"
+                                       Foreground="#7A8DA0"
+                                       Text="状态：" />
+                            <TextBlock AutomationProperties.AutomationId="SelectedPluginStatus"
+                                       FontSize="13"
+                                       FontWeight="SemiBold"
+                                       Foreground="#52677D"
+                                       Text="{Binding SelectedPluginStatusText}" />
+                        </StackPanel>
+                        <TextBlock Margin="0,4,0,0"
+                                   AutomationProperties.AutomationId="SelectedPluginError"
+                                   MaxWidth="520"
+                                   FontSize="12"
+                                   Foreground="#B42318"
+                                   Text="{Binding SelectedPluginErrorMessage}"
+                                   TextTrimming="CharacterEllipsis"
+                                   TextWrapping="NoWrap" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="1"
+                                Orientation="Horizontal">
+                        <Button Margin="0,0,8,0"
+                                AutomationProperties.AutomationId="StopSelectedPluginButton"
+                                Padding="14,6"
+                                Command="{Binding StopSelectedPluginCommand}"
+                                Content="停止插件"
+                                IsEnabled="{Binding CanStopSelectedPlugin}" />
+                        <Button Margin="0,0,8,0"
+                                AutomationProperties.AutomationId="RemoveSelectedPluginViewButton"
+                                Padding="14,6"
+                                Command="{Binding RemoveSelectedPluginViewCommand}"
+                                Content="移除界面"
+                                IsEnabled="{Binding CanRemoveSelectedPluginView}" />
+                        <TextBlock Margin="0,0,14,0"
+                                   AutomationProperties.AutomationId="RuntimeStatusText"
+                                   VerticalAlignment="Center"
+                                   FontSize="13"
+                                   Foreground="#52677D"
+                                   Text="{Binding Status}" />
+                        <Button AutomationProperties.AutomationId="ToggleStatusButton"
+                                Padding="14,6"
+                                Command="{Binding ToggleStatusCommand}"
+                                Content="切换运行状态" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <ContentControl x:Name="PluginContent"
+                            Grid.Row="1"
+                            Margin="24"
+                            AutomationProperties.AutomationId="PluginContent"
+                            HorizontalContentAlignment="Stretch"
+                            VerticalContentAlignment="Stretch"
+                            Content="{Binding SelectedPluginContent}" />
+        </Grid>
+    </Grid>
+</Window>

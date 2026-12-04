@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "dgSpecHash": "Hn0Qc2KJN20=",
+  "success": true,
+  "projectFilePath": "E:\\代码\\CSharpProjects\\121MES.Next\\121MES.App\\121MES.App.csproj",
+  "expectedPackageFiles": [
+    "C:\\Users\\C1671ZYK\\.nuget\\packages\\communitytoolkit.mvvm\\8.4.0\\communitytoolkit.mvvm.8.4.0.nupkg.sha512"
+  ],
+  "logs": [
+    {
+      "code": "Undefined",
+      "level": "Warning",
+      "message": "读取缓存文件 E:\\代码\\CSharpProjects\\121MES.Next\\121MES.App\\obj\\project.nuget.cache 时遇到问题: '%' is an invalid start of a value. Path: $ | LineNumber: 0 | BytePositionInLine: 0.",
+      "projectPath": "E:\\代码\\CSharpProjects\\121MES.Next\\121MES.App\\121MES.App.csproj",
+      "warningLevel": 1,
+      "filePath": "E:\\代码\\CSharpProjects\\121MES.Next\\121MES.App\\121MES.App.csproj",
+      "targetGraphs": []
+    }
+  ]
+}
