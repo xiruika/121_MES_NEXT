@@ -9,16 +9,14 @@
         </Grid.RowDefinitions>
 
         <StackPanel>
-            <TextBlock x:Name="TitleText"
-                       FontSize="28"
+            <TextBlock FontSize="28"
                        FontWeight="SemiBold"
                        Foreground="#17324D"
-                       Text="示例插件" />
-            <TextBlock x:Name="DescriptionText"
-                       Margin="0,8,0,0"
+                       Text="{Binding Title}" />
+            <TextBlock Margin="0,8,0,0"
                        FontSize="14"
                        Foreground="#7A8DA0"
-                       Text="该界面由独立插件程序集通过 IPlugin.CreateView() 创建。" />
+                       Text="{Binding Description}" />
         </StackPanel>
 
         <Border Grid.Row="1"
@@ -37,12 +35,18 @@
                 <TextBlock Margin="0,10,0,0"
                            FontSize="14"
                            Foreground="#52677D"
-                           Text="菜单已成功发现插件，右侧内容已切换到该插件界面。"
+                           Text="{Binding Status}"
                            TextWrapping="Wrap" />
                 <TextBlock Margin="0,6,0,0"
                            FontSize="13"
                            Foreground="#7A8DA0"
-                           Text="切换插件不会自动启动或停止后台任务。" />
+                           Text="{Binding Feedback}"
+                           TextWrapping="Wrap" />
+                <Button Margin="0,18,0,0"
+                        Padding="16,8"
+                        HorizontalAlignment="Left"
+                        Command="{Binding PerformSampleActionCommand}"
+                        Content="执行示例操作" />
             </StackPanel>
         </Border>
     </Grid>

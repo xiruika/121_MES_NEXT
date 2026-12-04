@@ -107,3 +107,7 @@ E:\代码\CSharpProjects\121MES.Next\121MES.Tests\bin\Debug\net10.0-windows\121M
 E:\代码\CSharpProjects\121MES.Next\121MES.Tests\bin\Debug\net10.0-windows\121MES.TestPlugins.pdb
 E:\代码\CSharpProjects\121MES.Next\121MES.Tests\bin\Debug\net10.0-windows\121MES.SamplePlugin.dll
 E:\代码\CSharpProjects\121MES.Next\121MES.Tests\bin\Debug\net10.0-windows\121MES.SamplePlugin.pdb
+E:\代码\CSharpProjects\121MES.Next\121MES.Tests\bin\Debug\net10.0-windows\121MES.DependencyTestPlugin.dll
+E:\代码\CSharpProjects\121MES.Next\121MES.Tests\bin\Debug\net10.0-windows\121MES.TestPluginDependency.dll
+E:\代码\CSharpProjects\121MES.Next\121MES.Tests\bin\Debug\net10.0-windows\121MES.DependencyTestPlugin.pdb
+E:\代码\CSharpProjects\121MES.Next\121MES.Tests\bin\Debug\net10.0-windows\121MES.TestPluginDependency.pdb

@@ -13,19 +13,56 @@ public abstract class TestPluginBase : IPlugin
 
     private CancellationTokenSource? _workerCancellation;
     private Task? _workerTask;
+    private CancellationToken _runToken;
     private int _startCount;
     private int _stopCount;
+    private int _runGeneration;
     private int _workerRunning;
 
     public abstract string Id { get; }
 
     public abstract string Name { get; }
 
+    public virtual bool AutoStart => false;
+
     public int StartCount => Volatile.Read(ref _startCount);
 
     public int StopCount => Volatile.Read(ref _stopCount);
 
     public bool WorkerRunning => Volatile.Read(ref _workerRunning) == 1;
+
+    public CancellationToken RunToken
+    {
+        get
+        {
+            lock (_syncRoot)
+            {
+                return _runToken;
+            }
+        }
+    }
+
+    public int RunGeneration
+    {
+        get
+        {
+            lock (_syncRoot)
+            {
+                return _runGeneration;
+            }
+        }
+    }
+
+    public bool WorkerTaskCompleted
+    {
+        get
+        {
+            lock (_syncRoot)
+            {
+                return _workerTask?.IsCompleted ?? true;
+            }
+        }
+    }
 
     protected virtual TimeSpan StartDelay => TimeSpan.Zero;
 
@@ -72,6 +109,8 @@ public abstract class TestPluginBase : IPlugin
 
         lock (_syncRoot)
         {
+            _runToken = cancellation.Token;
+            _runGeneration++;
             Volatile.Write(ref _workerRunning, 1);
             _workerCancellation = cancellation;
             _workerTask = RunWorkerAsync(cancellation.Token);
@@ -133,6 +172,8 @@ public sealed class RunningPluginA : TestPluginBase
     public override string Id => "test.running-a";
 
     public override string Name => "测试插件 A";
+
+    public override bool AutoStart => true;
 }
 
 /// <summary>正常运行插件 B。</summary>
@@ -162,28 +203,169 @@ public sealed class StartFailurePlugin : TestPluginBase
 
     public override string Name => "启动失败测试插件";
 
+    public override bool AutoStart => true;
+
     protected override Task StartCoreAsync(CancellationToken cancellationToken)
     {
         throw new InvalidOperationException("测试启动失败。");
     }
 }
 
-/// <summary>停止时抛出异常且不保留后台任务的插件。</summary>
+/// <summary>首次停止时抛出异常，用于验证停止失败后的资源保留和重试。</summary>
 public sealed class StopFailurePlugin : TestPluginBase
 {
+    private int _stopAttemptCount;
+
     public override string Id => "test.stop-failure";
 
     public override string Name => "停止失败测试插件";
 
-    protected override Task StartCoreAsync(CancellationToken cancellationToken)
+    public int StopAttemptCount => Volatile.Read(ref _stopAttemptCount);
+
+    protected override async Task StopCoreAsync()
     {
-        return Task.CompletedTask;
+        if (Interlocked.Increment(ref _stopAttemptCount) == 1)
+        {
+            throw new InvalidOperationException("测试停止失败。");
+        }
+
+        await base.StopCoreAsync().ConfigureAwait(false);
+    }
+}
+
+/// <summary>启动过程保持挂起，用于验证启动操作取消后的清理。</summary>
+public sealed class StartupCancellationPlugin : IPlugin
+{
+    private readonly object _syncRoot = new();
+    private readonly TaskCompletionSource _startEntered =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private CancellationToken _runToken;
+    private int _stopCount;
+    private int _workerRunning;
+
+    public string Id => "test.startup-cancellation";
+
+    public string Name => "启动取消测试插件";
+
+    public bool AutoStart => false;
+
+    public Task StartEntered => _startEntered.Task;
+
+    public int StopCount => Volatile.Read(ref _stopCount);
+
+    public bool WorkerRunning => Volatile.Read(ref _workerRunning) == 1;
+
+    public CancellationToken RunToken
+    {
+        get
+        {
+            lock (_syncRoot)
+            {
+                return _runToken;
+            }
+        }
     }
 
-    protected override Task StopCoreAsync()
+    public FrameworkElement CreateView()
     {
-        throw new InvalidOperationException("测试停止失败。");
+        return new Border
+        {
+            Child = new TextBlock
+            {
+                Text = Name
+            }
+        };
     }
+
+    public async Task StartAsync(CancellationToken cancellationToken)
+    {
+        lock (_syncRoot)
+        {
+            _runToken = cancellationToken;
+        }
+
+        Volatile.Write(ref _workerRunning, 1);
+        _startEntered.TrySetResult();
+
+        try
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            Volatile.Write(ref _workerRunning, 0);
+        }
+    }
+
+    public Task StopAsync()
+    {
+        Interlocked.Increment(ref _stopCount);
+        return Task.CompletedTask;
+    }
+}
+
+/// <summary>启动后后台任务失败，并在停止时向管理器报告异常的插件。</summary>
+public sealed class BackgroundFailurePlugin : IPlugin
+{
+    private Task _backgroundTask = Task.CompletedTask;
+
+    public string Id => "test.background-failure";
+
+    public string Name => "后台任务失败测试插件";
+
+    public bool AutoStart => false;
+
+    public FrameworkElement CreateView()
+    {
+        return new Border
+        {
+            Child = new TextBlock
+            {
+                Text = Name
+            }
+        };
+    }
+
+    public async Task StartAsync(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        _backgroundTask = Task.Run(
+            async () =>
+            {
+                await Task.Yield();
+                throw new InvalidOperationException("测试后台任务异常。");
+            });
+
+        // 模拟插件启动后后台任务已异常；插件在停止时把异常返回给管理器。
+        try
+        {
+            await _backgroundTask.ConfigureAwait(false);
+        }
+        catch (InvalidOperationException)
+        {
+        }
+    }
+
+    public async Task StopAsync()
+    {
+        await _backgroundTask.ConfigureAwait(false);
+    }
+}
+
+/// <summary>用于验证启动失败插件之后的自动启动仍会继续。</summary>
+public sealed class AutoStartRecoveryPlugin : TestPluginBase
+{
+    public override string Id => "test.z.auto-start-recovery";
+
+    public override string Name => "自动启动恢复测试插件";
+
+    public override bool AutoStart => true;
 }
 
 /// <summary>用于验证重复 Id 被跳过的测试插件。</summary>

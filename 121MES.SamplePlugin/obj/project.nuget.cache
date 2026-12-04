@@ -1,8 +1,10 @@
 {
   "version": 2,
-  "dgSpecHash": "PpuBzqfmknM=",
+  "dgSpecHash": "J/+j/mU7pko=",
   "success": true,
   "projectFilePath": "E:\\代码\\CSharpProjects\\121MES.Next\\121MES.SamplePlugin\\121MES.SamplePlugin.csproj",
-  "expectedPackageFiles": [],
+  "expectedPackageFiles": [
+    "C:\\Users\\C1671ZYK\\.nuget\\packages\\communitytoolkit.mvvm\\8.4.0\\communitytoolkit.mvvm.8.4.0.nupkg.sha512"
+  ],
   "logs": []
 }

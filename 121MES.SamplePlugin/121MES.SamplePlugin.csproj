@@ -11,6 +11,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
     <ProjectReference Include="..\121MES.Contracts\121MES.Contracts.csproj">
       <Private>false</Private>
     </ProjectReference>
@@ -27,6 +28,9 @@
       <SamplePluginFiles Include="$(TargetPath)" />
       <SamplePluginFiles Include="$(TargetDir)$(TargetName).deps.json"
                          Condition="Exists('$(TargetDir)$(TargetName).deps.json')" />
+      <SamplePluginFiles Include="$(TargetDir)CommunityToolkit.Mvvm.dll"
+                         Condition="Exists('$(TargetDir)CommunityToolkit.Mvvm.dll')" />
+      <SamplePluginFiles Include="$(MSBuildThisFileDirectory)plugin.json" />
     </ItemGroup>
 
     <Copy SourceFiles="@(SamplePluginFiles)"

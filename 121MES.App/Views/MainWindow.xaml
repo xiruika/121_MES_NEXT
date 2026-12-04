@@ -5,7 +5,7 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:viewModels="clr-namespace:Mes121.App.ViewModels"
         mc:Ignorable="d"
-        Title="{Binding SystemName}"
+        Title="{Binding Title}"
         Width="1040"
         Height="680"
         MinWidth="760"
@@ -52,7 +52,7 @@
                     <TextBlock FontSize="20"
                                FontWeight="SemiBold"
                                Foreground="White"
-                               Text="{Binding SystemName}" />
+                               Text="{Binding Title}" />
                     <TextBlock Margin="0,30,0,10"
                                FontSize="13"
                                FontWeight="SemiBold"
@@ -65,9 +65,10 @@
                              AutomationProperties.AutomationId="PluginList"
                              Background="Transparent"
                              BorderThickness="0"
-                             ItemsSource="{Binding PluginItems}"
+                             ItemsSource="{Binding PluginMenu.PluginItems}"
                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                             SelectedItem="{Binding SelectedPlugin, Mode=TwoWay}">
+                             SelectedValue="{Binding PluginMenu.SelectedPlugin, Mode=TwoWay}"
+                             SelectedValuePath="Plugin">
                         <ListBox.ItemContainerStyle>
                             <Style TargetType="{x:Type ListBoxItem}">
                                 <Setter Property="Margin" Value="0,2" />
@@ -78,9 +79,15 @@
                         </ListBox.ItemContainerStyle>
                         <ListBox.ItemTemplate>
                             <DataTemplate>
-                                <TextBlock FontSize="15"
-                                           Text="{Binding Name}"
-                                           TextTrimming="CharacterEllipsis" />
+                                <StackPanel>
+                                    <TextBlock FontSize="15"
+                                               Text="{Binding Name}"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Margin="0,3,0,0"
+                                               FontSize="11"
+                                               Foreground="#9FB5C9"
+                                               Text="{Binding StatusText}" />
+                                </StackPanel>
                             </DataTemplate>
                         </ListBox.ItemTemplate>
                     </ListBox>
@@ -94,7 +101,7 @@
                             <Style TargetType="{x:Type TextBlock}">
                                 <Setter Property="Visibility" Value="Collapsed" />
                                 <Style.Triggers>
-                                    <DataTrigger Binding="{Binding HasPlugins}" Value="False">
+                                    <DataTrigger Binding="{Binding PluginMenu.HasPlugins}" Value="False">
                                         <Setter Property="Visibility" Value="Visible" />
                                     </DataTrigger>
                                 </Style.Triggers>
@@ -126,7 +133,7 @@
                                    FontSize="20"
                                    FontWeight="SemiBold"
                                    Foreground="#17324D"
-                                   Text="{Binding SelectedPlugin.Name, TargetNullValue=暂无选中插件, FallbackValue=暂无选中插件}" />
+                                   Text="{Binding PluginMenu.SelectedPluginName}" />
                         <StackPanel Margin="0,5,0,0"
                                     Orientation="Horizontal">
                             <TextBlock FontSize="13"
@@ -136,14 +143,14 @@
                                        FontSize="13"
                                        FontWeight="SemiBold"
                                        Foreground="#52677D"
-                                       Text="{Binding SelectedPluginStatusText}" />
+                                       Text="{Binding PluginMenu.SelectedPluginStatusText}" />
                         </StackPanel>
                         <TextBlock Margin="0,4,0,0"
                                    AutomationProperties.AutomationId="SelectedPluginError"
                                    MaxWidth="520"
                                    FontSize="12"
                                    Foreground="#B42318"
-                                   Text="{Binding SelectedPluginErrorMessage}"
+                                   Text="{Binding PluginMenu.SelectedPluginErrorMessage}"
                                    TextTrimming="CharacterEllipsis"
                                    TextWrapping="NoWrap" />
                     </StackPanel>
@@ -153,9 +160,9 @@
                         <Button Margin="0,0,8,0"
                                 AutomationProperties.AutomationId="StopSelectedPluginButton"
                                 Padding="14,6"
-                                Command="{Binding StopSelectedPluginCommand}"
+                                Command="{Binding PluginMenu.StopSelectedPluginCommand}"
                                 Content="停止插件"
-                                IsEnabled="{Binding CanStopSelectedPlugin}" />
+                                IsEnabled="{Binding PluginMenu.CanStopSelectedPlugin}" />
                         <Button Margin="0,0,8,0"
                                 AutomationProperties.AutomationId="RemoveSelectedPluginViewButton"
                                 Padding="14,6"
@@ -176,73 +183,88 @@
                 </Grid>
             </Border>
 
-            <ContentControl x:Name="PluginContent"
-                            Grid.Row="1"
-                            Margin="24"
-                            AutomationProperties.AutomationId="PluginContent"
-                            HorizontalContentAlignment="Stretch"
-                            VerticalContentAlignment="Stretch"
-                            Content="{Binding PluginContents}">
-                <ContentControl.ContentTemplate>
-                    <DataTemplate>
-                        <Grid>
-                            <ScrollViewer VerticalScrollBarVisibility="Auto">
-                                <ItemsControl ItemsSource="{Binding}">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <Border Margin="0,0,0,16"
-                                                    Background="White"
-                                                    BorderBrush="#DDE5EF"
-                                                    BorderThickness="1"
-                                                    CornerRadius="10">
-                                                <Grid>
-                                                    <Grid.RowDefinitions>
-                                                        <RowDefinition Height="Auto" />
-                                                        <RowDefinition Height="*" />
-                                                    </Grid.RowDefinitions>
+            <Grid Grid.Row="1"
+                  Margin="24">
+                <Border x:Name="SelectedPluginPage"
+                        AutomationProperties.AutomationId="SelectedPluginPage"
+                        Background="White"
+                        BorderBrush="#DDE5EF"
+                        BorderThickness="1"
+                        CornerRadius="10">
+                    <Border.Style>
+                        <Style TargetType="{x:Type Border}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding PluginContent.HasSelectedContent}"
+                                             Value="False">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
 
-                                                    <Border Padding="18,12"
-                                                            Background="#F7FAFD"
-                                                            BorderBrush="#DDE5EF"
-                                                            BorderThickness="0,0,0,1">
-                                                        <TextBlock FontSize="16"
-                                                                   FontWeight="SemiBold"
-                                                                   Foreground="#17324D"
-                                                                   Text="{Binding PluginName}" />
-                                                    </Border>
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
 
-                                                    <ContentControl Grid.Row="1"
-                                                                    HorizontalContentAlignment="Stretch"
-                                                                    VerticalContentAlignment="Stretch"
-                                                                    Content="{Binding Content}" />
-                                                </Grid>
-                                            </Border>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                            </ScrollViewer>
+                        <Border Padding="18,12"
+                                Background="#F7FAFD"
+                                BorderBrush="#DDE5EF"
+                                BorderThickness="0,0,0,1"
+                                CornerRadius="10,10,0,0">
+                            <TextBlock FontSize="16"
+                                       FontWeight="SemiBold"
+                                       Foreground="#17324D"
+                                       Text="{Binding PluginContent.SelectedContent.PluginName}" />
+                        </Border>
 
-                            <TextBlock HorizontalAlignment="Center"
-                                       VerticalAlignment="Center"
-                                       FontSize="15"
-                                       Foreground="#7A8DA0"
-                                       IsHitTestVisible="False"
-                                       Text="当前没有已添加的插件界面，请点击左侧插件重新添加。">
-                                <TextBlock.Style>
-                                    <Style TargetType="{x:Type TextBlock}">
-                                        <Setter Property="Visibility" Value="Collapsed" />
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding Count}" Value="0">
-                                                <Setter Property="Visibility" Value="Visible" />
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </TextBlock.Style>
-                            </TextBlock>
-                        </Grid>
-                    </DataTemplate>
-                </ContentControl.ContentTemplate>
-            </ContentControl>
+                        <ContentControl x:Name="PluginContent"
+                                        Grid.Row="1"
+                                        AutomationProperties.AutomationId="PluginContent"
+                                        HorizontalContentAlignment="Stretch"
+                                        VerticalContentAlignment="Stretch"
+                                        Content="{Binding PluginContent.SelectedContent.Content}" />
+                    </Grid>
+                </Border>
+
+                <Border x:Name="EmptyPluginState"
+                        AutomationProperties.AutomationId="EmptyPluginState"
+                        Padding="40"
+                        Background="White"
+                        BorderBrush="#DDE5EF"
+                        BorderThickness="1"
+                        CornerRadius="10">
+                    <Border.Style>
+                        <Style TargetType="{x:Type Border}">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding PluginContent.HasSelectedContent}"
+                                             Value="False">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+
+                    <StackPanel MaxWidth="460"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center">
+                        <TextBlock HorizontalAlignment="Center"
+                                   FontSize="22"
+                                   FontWeight="SemiBold"
+                                   Foreground="#17324D"
+                                   Text="欢迎使用 121MES" />
+                        <TextBlock Margin="0,12,0,0"
+                                   HorizontalAlignment="Center"
+                                   FontSize="14"
+                                   Foreground="#7A8DA0"
+                                   Text="从左侧选择一个插件开始使用。"
+                                   TextAlignment="Center"
+                                   TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+            </Grid>
         </Grid>
     </Grid>
 </Window>

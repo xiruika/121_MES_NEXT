@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "dgSpecHash": "gZw7L8L+lIs=",
+  "dgSpecHash": "+sVf6pArAdk=",
   "success": true,
   "projectFilePath": "E:\\代码\\CSharpProjects\\121MES.Next\\121MES.Tests\\121MES.Tests.csproj",
   "expectedPackageFiles": [
@@ -19,15 +19,5 @@
     "C:\\Users\\C1671ZYK\\.nuget\\packages\\xunit.extensibility.execution\\2.9.3\\xunit.extensibility.execution.2.9.3.nupkg.sha512",
     "C:\\Users\\C1671ZYK\\.nuget\\packages\\xunit.runner.visualstudio\\3.1.5\\xunit.runner.visualstudio.3.1.5.nupkg.sha512"
   ],
-  "logs": [
-    {
-      "code": "Undefined",
-      "level": "Warning",
-      "message": "读取缓存文件 E:\\代码\\CSharpProjects\\121MES.Next\\121MES.Tests\\obj\\project.nuget.cache 时遇到问题: '%' is an invalid start of a value. Path: $ | LineNumber: 0 | BytePositionInLine: 0.",
-      "projectPath": "E:\\代码\\CSharpProjects\\121MES.Next\\121MES.Tests\\121MES.Tests.csproj",
-      "warningLevel": 1,
-      "filePath": "E:\\代码\\CSharpProjects\\121MES.Next\\121MES.Tests\\121MES.Tests.csproj",
-      "targetGraphs": []
-    }
-  ]
+  "logs": []
 }

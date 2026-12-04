@@ -16,3 +16,5 @@ E:\代码\CSharpProjects\121MES.Next\121MES.SamplePlugin\obj\Debug\net10.0-windo
 E:\代码\CSharpProjects\121MES.Next\121MES.SamplePlugin\obj\Debug\net10.0-windows\121MES.SamplePlugin.pdb
 E:\代码\CSharpProjects\121MES.Next\121MES.SamplePlugin\obj\Debug\net10.0-windows\121MES.SamplePlugin.genruntimeconfig.cache
 E:\代码\CSharpProjects\121MES.Next\121MES.SamplePlugin\obj\Debug\net10.0-windows\ref\121MES.SamplePlugin.dll
+E:\代码\CSharpProjects\121MES.Next\121MES.SamplePlugin\bin\Debug\net10.0-windows\CommunityToolkit.Mvvm.dll
+E:\代码\CSharpProjects\121MES.Next\121MES.SamplePlugin\obj\Debug\net10.0-windows\121MES.S.B211C60D.Up2Date

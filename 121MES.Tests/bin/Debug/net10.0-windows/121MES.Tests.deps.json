@@ -10,6 +10,7 @@
         "dependencies": {
           "121MES.App": "1.0.0",
           "121MES.Contracts": "1.0.0",
+          "121MES.DependencyTestPlugin": "1.0.0",
           "121MES.SamplePlugin": "1.0.0",
           "121MES.TestPlugins": "1.0.0",
           "Microsoft.NET.Test.Sdk": "18.0.1",
@@ -362,12 +363,36 @@
           }
         }
       },
+      "121MES.DependencyTestPlugin/1.0.0": {
+        "dependencies": {
+          "121MES.Contracts": "1.0.0",
+          "121MES.TestPluginDependency": "1.0.0"
+        },
+        "runtime": {
+          "121MES.DependencyTestPlugin.dll": {
+            "assemblyVersion": "1.0.0.0",
+            "fileVersion": "1.0.0.0"
+          }
+        }
+      },
       "121MES.SamplePlugin/1.0.0": {
+        "dependencies": {
+          "121MES.Contracts": "1.0.0",
+          "CommunityToolkit.Mvvm": "8.4.0"
+        },
+        "runtime": {
+          "121MES.SamplePlugin.dll": {
+            "assemblyVersion": "1.0.0.0",
+            "fileVersion": "1.0.0.0"
+          }
+        }
+      },
+      "121MES.TestPluginDependency/1.0.0": {
         "dependencies": {
           "121MES.Contracts": "1.0.0"
         },
         "runtime": {
-          "121MES.SamplePlugin.dll": {
+          "121MES.TestPluginDependency.dll": {
             "assemblyVersion": "1.0.0.0",
             "fileVersion": "1.0.0.0"
           }
@@ -486,7 +511,17 @@
       "serviceable": false,
       "sha512": ""
     },
+    "121MES.DependencyTestPlugin/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    },
     "121MES.SamplePlugin/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    },
+    "121MES.TestPluginDependency/1.0.0": {
       "type": "project",
       "serviceable": false,
       "sha512": ""

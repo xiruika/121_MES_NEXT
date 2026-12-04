@@ -21,7 +21,7 @@ public sealed class MainWindowPluginMenuTests
     private const string NoViewPluginId = "test.no-view";
 
     [Fact]
-    public void MainWindow_ShowsAllPluginViewsAndAllowsRemovedPluginToBeAddedAgain()
+    public void MainWindow_ShowsSelectedPluginViewAndAllowsRemovedPluginToBeAddedAgain()
     {
         RunOnStaThread(() =>
         {
@@ -37,8 +37,8 @@ public sealed class MainWindowPluginMenuTests
                 var pluginB = Assert.IsAssignableFrom<IPlugin>(
                     context.Manager.GetPluginById(PluginBId));
 
-                var startA = context.Manager.StartPluginAsync(PluginAId);
-                PumpDispatcherUntil(startA);
+                var autoStartTask = context.Manager.StartAutoStartPluginsAsync();
+                PumpDispatcherUntil(autoStartTask);
                 var startB = context.Manager.StartPluginAsync(PluginBId);
                 PumpDispatcherUntil(startB);
 
@@ -53,26 +53,51 @@ public sealed class MainWindowPluginMenuTests
                 var pluginList = Assert.IsType<ListBox>(window.FindName("PluginList"));
                 var pluginContent = Assert.IsType<ContentControl>(
                     window.FindName("PluginContent"));
+                var selectedPluginPage = Assert.IsType<Border>(
+                    window.FindName("SelectedPluginPage"));
+                var emptyPluginState = Assert.IsType<Border>(
+                    window.FindName("EmptyPluginState"));
 
-                Assert.Same(viewModel.PluginContents, pluginContent.Content);
-                Assert.Equal(viewModel.PluginItems.Count, viewModel.PluginContents.Count);
+                Assert.Single(viewModel.PluginContent.PluginContents);
+                Assert.NotNull(viewModel.PluginContent.SelectedContent);
+                Assert.Same(
+                    viewModel.PluginContent.SelectedContent?.Content,
+                    pluginContent.Content);
+                Assert.Equal(Visibility.Visible, selectedPluginPage.Visibility);
+                Assert.Equal(Visibility.Collapsed, emptyPluginState.Visibility);
                 Assert.Equal(
-                    viewModel.PluginItems.Count,
+                    viewModel.PluginMenu.PluginItems.Count,
                     pluginList.Items.Count);
 
-                viewModel.SelectedPlugin = pluginA;
-                var viewAItem = viewModel.PluginContents.Single(
+                viewModel.PluginMenu.SelectedPlugin = pluginA;
+                var viewAItem = viewModel.PluginContent.PluginContents.Single(
                     item => ReferenceEquals(item.Plugin, pluginA));
                 var viewA = Assert.IsAssignableFrom<FrameworkElement>(viewAItem.Content);
+                Assert.Same(viewAItem, viewModel.PluginContent.SelectedContent);
+                window.UpdateLayout();
+                Assert.Same(viewA, pluginContent.Content);
+                Assert.Equal(Visibility.Visible, selectedPluginPage.Visibility);
+                Assert.Equal(Visibility.Collapsed, emptyPluginState.Visibility);
 
-                viewModel.SelectedPlugin = pluginB;
-                var viewBItem = viewModel.PluginContents.Single(
+                viewModel.PluginMenu.SelectedPlugin = pluginB;
+                var viewBItem = viewModel.PluginContent.PluginContents.Single(
                     item => ReferenceEquals(item.Plugin, pluginB));
                 var viewB = Assert.IsAssignableFrom<FrameworkElement>(viewBItem.Content);
                 Assert.NotSame(viewA, viewB);
+                Assert.Same(viewBItem, viewModel.PluginContent.SelectedContent);
+                window.UpdateLayout();
+                Assert.Same(viewB, pluginContent.Content);
 
-                viewModel.SelectedPlugin = pluginA;
-                var stopTask = viewModel.StopSelectedPluginCommand.ExecuteAsync(null);
+                viewModel.PluginMenu.SelectedPlugin = pluginA;
+                Assert.Same(viewAItem, viewModel.PluginContent.SelectedContent);
+                window.UpdateLayout();
+                Assert.Same(viewA, pluginContent.Content);
+                Assert.Equal(PluginStatus.Running, context.Manager.GetPluginStatus(PluginAId));
+                Assert.Equal(PluginStatus.Running, context.Manager.GetPluginStatus(PluginBId));
+                Assert.True(GetBooleanProperty(pluginA, "WorkerRunning"));
+                Assert.True(GetBooleanProperty(pluginB, "WorkerRunning"));
+
+                var stopTask = viewModel.PluginMenu.StopSelectedPluginCommand.ExecuteAsync(null);
                 PumpDispatcherUntil(stopTask);
 
                 Assert.Equal(PluginStatus.Stopped, context.Manager.GetPluginStatus(PluginAId));
@@ -85,11 +110,18 @@ public sealed class MainWindowPluginMenuTests
                 PumpDispatcherUntil(removeTask);
                 window.UpdateLayout();
 
-                Assert.Contains(viewModel.PluginItems, plugin => ReferenceEquals(plugin, pluginA));
-                Assert.DoesNotContain(
-                    viewModel.PluginContents,
+                Assert.Contains(
+                    viewModel.PluginMenu.PluginItems,
                     item => ReferenceEquals(item.Plugin, pluginA));
-                Assert.Null(viewModel.SelectedPlugin);
+                Assert.DoesNotContain(
+                    viewModel.PluginContent.PluginContents,
+                    item => ReferenceEquals(item.Plugin, pluginA));
+                Assert.Null(viewModel.PluginMenu.SelectedPlugin);
+                Assert.Null(viewModel.PluginContent.SelectedContent);
+                Assert.False(viewModel.PluginContent.Contains(pluginA));
+                Assert.Null(pluginContent.Content);
+                Assert.Equal(Visibility.Collapsed, selectedPluginPage.Visibility);
+                Assert.Equal(Visibility.Visible, emptyPluginState.Visibility);
                 Assert.Null(context.Manager.GetPluginById(PluginAId));
                 Assert.Null(context.Manager.GetPluginStatus(PluginAId));
                 Assert.DoesNotContain(
@@ -98,16 +130,22 @@ public sealed class MainWindowPluginMenuTests
                 Assert.Equal(PluginStatus.Running, context.Manager.GetPluginStatus(PluginBId));
                 Assert.True(GetBooleanProperty(pluginB, "WorkerRunning"));
 
-                viewModel.SelectedPlugin = pluginA;
+                viewModel.PluginMenu.SelectedPlugin = pluginA;
                 window.UpdateLayout();
 
-                var readdedItem = viewModel.PluginContents.Single(
+                var readdedItem = viewModel.PluginContent.PluginContents.Single(
                     item => ReferenceEquals(item.Plugin, pluginA));
                 Assert.NotSame(viewA, readdedItem.Content);
-                Assert.Contains(viewModel.PluginItems, plugin => ReferenceEquals(plugin, pluginA));
+                Assert.Contains(
+                    viewModel.PluginMenu.PluginItems,
+                    item => ReferenceEquals(item.Plugin, pluginA));
                 Assert.Same(pluginA, context.Manager.GetPluginById(PluginAId));
                 Assert.Equal(PluginStatus.Loaded, context.Manager.GetPluginStatus(PluginAId));
-                Assert.Equal(PluginStatus.Loaded, viewModel.SelectedPluginStatus);
+                Assert.Equal(PluginStatus.Loaded, viewModel.PluginMenu.SelectedPluginStatus);
+                Assert.Same(readdedItem, viewModel.PluginContent.SelectedContent);
+                Assert.Same(readdedItem.Content, pluginContent.Content);
+                Assert.Equal(Visibility.Visible, selectedPluginPage.Visibility);
+                Assert.Equal(Visibility.Collapsed, emptyPluginState.Visibility);
                 Assert.False(GetBooleanProperty(pluginA, "WorkerRunning"));
                 Assert.Equal(PluginStatus.Running, context.Manager.GetPluginStatus(PluginBId));
                 Assert.True(GetBooleanProperty(pluginB, "WorkerRunning"));
@@ -135,11 +173,20 @@ public sealed class MainWindowPluginMenuTests
                 var plugin = Assert.IsAssignableFrom<IPlugin>(
                     context.Manager.GetPluginById(NoViewPluginId));
                 var viewModel = new MainWindowViewModel(context.Manager, context.LogService);
-                var contentItem = viewModel.PluginContents.Single(
-                    item => ReferenceEquals(item.Plugin, plugin));
-                var placeholder = Assert.IsType<PluginContentPlaceholder>(contentItem.Content);
+                try
+                {
+                    viewModel.PluginMenu.SelectedPlugin = plugin;
+                    var contentItem = viewModel.PluginContent.PluginContents.Single(
+                        item => ReferenceEquals(item.Plugin, plugin));
+                    var placeholder = Assert.IsType<PluginContentPlaceholder>(contentItem.Content);
 
-                Assert.Contains("未提供可显示的界面", placeholder.Message);
+                    Assert.Contains("未提供可显示的界面", placeholder.Message);
+                    Assert.Same(contentItem, viewModel.PluginContent.SelectedContent);
+                }
+                finally
+                {
+                    viewModel.Dispose();
+                }
             }
             finally
             {
@@ -163,15 +210,16 @@ public sealed class MainWindowPluginMenuTests
                     context.Manager,
                     context.LogService,
                     configService);
-                var pluginA = firstViewModel.PluginItems.Single(
-                    plugin => plugin.Id == PluginAId);
+                var pluginA = firstViewModel.PluginMenu.PluginItems
+                    .Single(plugin => plugin.Id == PluginAId)
+                    .Plugin;
 
-                firstViewModel.SelectedPlugin = pluginA;
+                firstViewModel.PluginMenu.SelectedPlugin = pluginA;
                 var removeTask = firstViewModel.RemoveSelectedPluginViewCommand.ExecuteAsync(null);
                 PumpDispatcherUntil(removeTask);
 
                 Assert.DoesNotContain(
-                    firstViewModel.PluginContents,
+                    firstViewModel.PluginContent.PluginContents,
                     item => item.Plugin.Id == PluginAId);
                 Assert.Contains(PluginAId, configService.DisabledPluginIds);
 
@@ -183,26 +231,26 @@ public sealed class MainWindowPluginMenuTests
                     restartedManager,
                     context.LogService,
                     configService);
-                var restartedPluginA = restartedViewModel.PluginItems.Single(
+                var restartedPluginItem = restartedViewModel.PluginMenu.PluginItems.Single(
                     plugin => plugin.Id == PluginAId);
 
                 Assert.Contains(
-                    restartedViewModel.PluginItems,
+                    restartedViewModel.PluginMenu.PluginItems,
                     plugin => plugin.Id == PluginAId);
                 Assert.DoesNotContain(
-                    restartedViewModel.PluginContents,
+                    restartedViewModel.PluginContent.PluginContents,
                     item => item.Plugin.Id == PluginAId);
-                Assert.NotEqual(PluginAId, restartedViewModel.SelectedPlugin?.Id);
+                Assert.NotEqual(PluginAId, restartedViewModel.PluginMenu.SelectedPlugin?.Id);
                 Assert.Null(restartedManager.GetPluginById(PluginAId));
                 Assert.Null(restartedManager.GetPluginStatus(PluginAId));
 
-                restartedViewModel.SelectedPlugin = restartedPluginA;
+                restartedViewModel.PluginMenu.SelectedPlugin = restartedPluginItem.Plugin;
 
                 Assert.Contains(
-                    restartedViewModel.PluginContents,
+                    restartedViewModel.PluginContent.PluginContents,
                     item => item.Plugin.Id == PluginAId);
                 Assert.Same(
-                    restartedPluginA,
+                    restartedPluginItem.Plugin,
                     restartedManager.GetPluginById(PluginAId));
                 Assert.Equal(
                     PluginStatus.Loaded,
@@ -211,9 +259,111 @@ public sealed class MainWindowPluginMenuTests
 
                 PumpDispatcherUntil(context.Manager.StopAllPluginsAsync());
                 PumpDispatcherUntil(restartedManager.StopAllPluginsAsync());
+                firstViewModel.Dispose();
+                restartedViewModel.Dispose();
             }
             finally
             {
+                TryDeleteDirectory(context.TestDirectory);
+            }
+        });
+    }
+
+    [Fact]
+    public void PluginStatusChanged_UpdatesMenuOnDispatcherAndStopsAfterDispose()
+    {
+        RunOnStaThread(() =>
+        {
+            var context = CreateManager();
+            MainWindowViewModel? viewModel = null;
+
+            try
+            {
+                context.Manager.LoadPlugins();
+                viewModel = new MainWindowViewModel(context.Manager, context.LogService);
+
+                var pluginAItem = viewModel.PluginMenu.PluginItems.Single(
+                    item => item.Id == PluginAId);
+                var failureItem = viewModel.PluginMenu.PluginItems.Single(
+                    item => item.Id == "test.start-failure");
+                var stopFailureItem = viewModel.PluginMenu.PluginItems.Single(
+                    item => item.Id == "test.stop-failure");
+                var backgroundFailureItem = viewModel.PluginMenu.PluginItems.Single(
+                    item => item.Id == "test.background-failure");
+                viewModel.PluginMenu.SelectedPlugin = pluginAItem.Plugin;
+
+                Assert.Equal(PluginStatus.Loaded, pluginAItem.Status);
+
+                var startTask = Task.Run(() => context.Manager.StartPluginAsync(PluginAId));
+                PumpDispatcherUntil(startTask);
+
+                Assert.Equal(PluginStatus.Running, pluginAItem.Status);
+                Assert.Equal("运行中", pluginAItem.StatusText);
+                Assert.Equal(PluginStatus.Running, viewModel.PluginMenu.SelectedPluginStatus);
+
+                // 从其他入口在后台线程停止插件，菜单和选中状态仍应通过 Dispatcher 更新。
+                var stopTask = Task.Run(() => context.Manager.StopPluginAsync(PluginAId));
+                PumpDispatcherUntil(stopTask);
+
+                Assert.Equal(PluginStatus.Stopped, pluginAItem.Status);
+                Assert.Equal(PluginStatus.Stopped, viewModel.PluginMenu.SelectedPluginStatus);
+
+                var failureTask = Task.Run(
+                    () => context.Manager.StartPluginAsync("test.start-failure"));
+                PumpDispatcherUntil(failureTask);
+
+                Assert.Equal(PluginStatus.Faulted, failureItem.Status);
+                Assert.Contains(
+                    "测试启动失败",
+                    failureItem.ErrorMessage,
+                    StringComparison.Ordinal);
+
+                var startStopFailureTask = Task.Run(
+                    () => context.Manager.StartPluginAsync("test.stop-failure"));
+                PumpDispatcherUntil(startStopFailureTask);
+
+                Assert.Equal(PluginStatus.Running, stopFailureItem.Status);
+
+                var stopFailureTask = Task.Run(
+                    () => context.Manager.StopPluginAsync("test.stop-failure"));
+                PumpDispatcherUntil(stopFailureTask);
+
+                Assert.Equal(PluginStatus.Faulted, stopFailureItem.Status);
+                Assert.Contains(
+                    "测试停止失败",
+                    stopFailureItem.ErrorMessage,
+                    StringComparison.Ordinal);
+
+                var startBackgroundFailureTask = Task.Run(
+                    () => context.Manager.StartPluginAsync("test.background-failure"));
+                PumpDispatcherUntil(startBackgroundFailureTask);
+
+                Assert.Equal(PluginStatus.Running, backgroundFailureItem.Status);
+
+                var backgroundFailureStopTask = Task.Run(
+                    () => context.Manager.StopPluginAsync("test.background-failure"));
+                PumpDispatcherUntil(backgroundFailureStopTask);
+
+                Assert.Equal(PluginStatus.Faulted, backgroundFailureItem.Status);
+                Assert.Contains(
+                    "测试后台任务异常",
+                    backgroundFailureItem.ErrorMessage,
+                    StringComparison.Ordinal);
+
+                var statusAtDispose = pluginAItem.Status;
+                viewModel.Dispose();
+                viewModel.Dispose();
+
+                var restartTask = Task.Run(() => context.Manager.StartPluginAsync(PluginAId));
+                PumpDispatcherUntil(restartTask);
+
+                Assert.Equal(PluginStatus.Running, context.Manager.GetPluginStatus(PluginAId));
+                Assert.Equal(statusAtDispose, pluginAItem.Status);
+            }
+            finally
+            {
+                viewModel?.Dispose();
+                PumpDispatcherUntil(context.Manager.StopAllPluginsAsync());
                 TryDeleteDirectory(context.TestDirectory);
             }
         });
@@ -231,13 +381,16 @@ public sealed class MainWindowPluginMenuTests
             "121MES.Next.MenuTests",
             Guid.NewGuid().ToString("N"));
         var pluginDirectory = Path.Combine(testDirectory, "Plugins");
-        Directory.CreateDirectory(pluginDirectory);
+        var pluginPackageDirectory = Path.Combine(
+            pluginDirectory,
+            "121MES.TestPlugins");
+        Directory.CreateDirectory(pluginPackageDirectory);
 
         var sourceAssemblyPath = Path.Combine(
             AppContext.BaseDirectory,
             "121MES.TestPlugins.dll");
         var targetAssemblyPath = Path.Combine(
-            pluginDirectory,
+            pluginPackageDirectory,
             "121MES.TestPlugins.dll");
         File.Copy(sourceAssemblyPath, targetAssemblyPath);
 
@@ -249,6 +402,14 @@ public sealed class MainWindowPluginMenuTests
                 Path.ChangeExtension(targetAssemblyPath, ".deps.json"));
         }
 
+        File.WriteAllText(
+            Path.Combine(pluginPackageDirectory, "plugin.json"),
+            """
+            {
+              "entryAssembly": "121MES.TestPlugins.dll"
+            }
+            """);
+
         var logService = new TestLogService();
         var manager = new PluginManager(logService, pluginDirectory);
         return (manager, logService, pluginDirectory, testDirectory);
@@ -256,9 +417,10 @@ public sealed class MainWindowPluginMenuTests
 
     private static void PumpDispatcherUntil(Task task)
     {
+        var dispatcher = Dispatcher.CurrentDispatcher;
+
         if (!task.IsCompleted)
         {
-            var dispatcher = Dispatcher.CurrentDispatcher;
             var frame = new DispatcherFrame();
 
             _ = task.ContinueWith(
@@ -270,6 +432,9 @@ public sealed class MainWindowPluginMenuTests
         }
 
         task.GetAwaiter().GetResult();
+        dispatcher.Invoke(
+            new Action(() => { }),
+            DispatcherPriority.ApplicationIdle);
     }
 
     private static bool GetBooleanProperty(IPlugin plugin, string propertyName)

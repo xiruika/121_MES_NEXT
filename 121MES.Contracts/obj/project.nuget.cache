@@ -4,15 +4,5 @@
   "success": true,
   "projectFilePath": "E:\\代码\\CSharpProjects\\121MES.Next\\121MES.Contracts\\121MES.Contracts.csproj",
   "expectedPackageFiles": [],
-  "logs": [
-    {
-      "code": "Undefined",
-      "level": "Warning",
-      "message": "读取缓存文件 E:\\代码\\CSharpProjects\\121MES.Next\\121MES.Contracts\\obj\\project.nuget.cache 时遇到问题: '%' is an invalid start of a value. Path: $ | LineNumber: 0 | BytePositionInLine: 0.",
-      "projectPath": "E:\\代码\\CSharpProjects\\121MES.Next\\121MES.Contracts\\121MES.Contracts.csproj",
-      "warningLevel": 1,
-      "filePath": "E:\\代码\\CSharpProjects\\121MES.Next\\121MES.Contracts\\121MES.Contracts.csproj",
-      "targetGraphs": []
-    }
-  ]
+  "logs": []
 }
