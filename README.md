@@ -43,7 +43,8 @@
 3. 每个直属子目录被视为一个插件包，并从包目录读取 `plugin.json`。
 4. 宿主加载入口 DLL，创建其中可实例化的 `IPlugin` 实现。
 5. 宿主调用插件的 `Initialize(IPluginContext)`，然后注册插件。
-6. 主窗口创建插件菜单；用户选中插件时，宿主调用 `CreateView()` 显示界面。
+6. 主窗口创建插件菜单并默认选中第一个可用插件；宿主在选中时调用 `CreateView()`
+   显示界面，之后再次切换到已显示过的插件时会复用已创建的界面。
 7. 主窗口显示后，宿主异步启动 `AutoStart == true` 的插件。
 8. 程序退出时，宿主调用 `StopAllPluginsAsync()` 停止全部插件。
 
@@ -251,11 +252,18 @@ _dispatcher.BeginInvoke(
 5. 将 `ExamplePlugin` 改为实际插件类名，例如 `MyPlugin`。
 6. 将 `SamplePluginViewModel` 改为 `MyPluginViewModel`。
 7. 将 `SamplePluginView` 改为 `MyPluginView`，并同步修改 XAML 的 `x:Class`。
-8. 将 `SamplePluginBase` 改为自己的基类名，或继续保留后重命名。
+8. 将 `SamplePluginBase` 重命名为自己的基类名，例如 `MyPluginBase`。
 9. 修改插件 `Id` 和 `Name`，`Id` 必须全局唯一并长期稳定。
 10. 修改 `PluginPackageName` 和 `plugin.json` 的 `entryAssembly`。
 11. 编译插件项目，确认部署目录已经生成。
 12. 如需统一编译，可将新项目加入 `121MES.Next.sln`；不需要让 `121MES.App` 引用插件。
+
+例如，把新建的插件加入解决方案并单独构建：
+
+```powershell
+dotnet sln .\121MES.Next.sln add .\121MES.MyPlugin\121MES.MyPlugin.csproj
+dotnet build .\121MES.MyPlugin\121MES.MyPlugin.csproj
+```
 
 新的项目文件应与当前示例保持相同的关键设置。下面是按 `SamplePlugin` 结构改名为
 `MyPlugin` 后的结果：
@@ -659,7 +667,7 @@ ViewModel 的 Dispatcher 必须来自实际 View，也就是 `_view.Dispatcher`�
 - `CreateView()` 中创建的 View 类型。
 - View 绑定的属性名和命令名。
 
-如果 `CreateView()` 返回 `null`，宿主会显示统一的“插件未提供可显示界面”提示。
+如果 `CreateView()` 返回 `null`，宿主会显示包含“未提供可显示的界面”的统一提示。
 如果创建界面时抛出异常，宿主会记录日志并显示失败提示，不会中断其他插件。
 
 ## 10. 如何启动和停止插件
@@ -672,15 +680,23 @@ Loaded -> Starting -> Running -> Stopping -> Stopped
                          +-> Faulted（启动或停止发生异常）
 ```
 
+`Loaded`、`Stopped` 和 `Faulted` 状态都可以再次启动；启动或停止失败会进入
+`Faulted`。
+
 启动有两个入口：
 
 1. `AutoStart == true` 的插件，在主窗口显示后由宿主自动调用 `StartAsync`。
-2. `AutoStart == false` 的插件保持 `Loaded`，需要宿主代码调用
-   `IPluginService.StartPluginAsync(pluginId)`。
+2. `AutoStart == false` 的插件保持 `Loaded`，用户可以在主窗口点击“启动插件”
+   按钮，或由宿主代码调用 `IPluginService.StartPluginAsync(pluginId)`。
 
-当前主窗口提供“停止插件”操作，会调用 `StopPluginAsync(pluginId)`；当前主界面
-没有单独的手动“启动插件”按钮。因此，需要随应用一起运行的界面插件或后台插件，
-应在 `IPlugin` 中返回 `AutoStart => true`。
+主窗口顶部提供“启动插件”“停止插件”“移除界面”三个按钮，分别调用
+`StartPluginAsync`、`StopPluginAsync` 和 `RemovePluginAsync`。插件处于启动中、
+运行中或停止中时，“启动插件”按钮会被禁用，重复点击不会重复执行插件的
+`StartAsync`；停止后的插件可以再次点击“启动插件”重新运行。
+
+“移除界面”会停止并注销当前插件、移除缓存界面，但左侧菜单项仍然保留。再次选中
+该菜单项时，宿主会重新注册插件并重新创建界面。移除状态会保存到
+`Plugins.DisabledIds` 配置中，重启宿主后仍然有效，直到再次选中该插件。
 
 宿主内部调用方式如下：
 
@@ -869,6 +885,10 @@ Release 构建会部署到对应的 Release 目录。共享部署目标会检查
 
 手工部署时，也必须保持同样的目录结构。不要只复制入口 DLL，否则依赖文件缺失时
 插件会在加载阶段失败。
+
+当前解决方案中的 `121MES.TestPlugins` 也会按同样规则部署到宿主 `Plugins`
+目录，用于验证框架的加载、启停和异常隔离。调试宿主时在菜单中看到测试插件属于
+正常现象，它们不是业务插件模板。
 
 完成解决方案构建后，可以从仓库根目录启动宿主：
 

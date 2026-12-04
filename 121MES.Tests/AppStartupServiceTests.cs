@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using Mes121.App.Services;
 using Mes121.App.Services.Plugins;
@@ -168,6 +169,195 @@ public sealed class AppStartupServiceTests
                     StringComparison.Ordinal));
 
             Assert.True(await pluginService.StopPluginAsync(StopFailurePluginId));
+        }
+        finally
+        {
+            await context.Service.StopAsync();
+            context.Service.Dispose();
+            TryDeleteDirectory(context.TestDirectory);
+        }
+    }
+
+    [Fact]
+    public void ShutdownTimeout_DefaultsToTenSeconds()
+    {
+        Assert.Equal(
+            TimeSpan.FromSeconds(10),
+            AppStartupService.DefaultShutdownTimeout);
+    }
+
+    [Fact]
+    public async Task StopAsync_WhenAllPluginsStopNormally_StopsEveryPlugin()
+    {
+        var context = CreateContext(
+            (logService, configService, pluginDirectory) => new AppStartupService(
+                logService,
+                pluginDirectory,
+                configService,
+                shutdownTimeout: TimeSpan.FromSeconds(5)));
+
+        try
+        {
+            context.Service.Start();
+            var pluginService = Assert.IsAssignableFrom<IPluginService>(
+                context.Service.PluginService);
+            var firstPlugin = new RecordingStopPlugin("test.shutdown.normal-a");
+            var secondPlugin = new RecordingStopPlugin("test.shutdown.normal-b");
+            Assert.True(pluginService.AddPlugin(firstPlugin));
+            Assert.True(pluginService.AddPlugin(secondPlugin));
+            Assert.True(await pluginService.StartPluginAsync(firstPlugin.Id));
+            Assert.True(await pluginService.StartPluginAsync(secondPlugin.Id));
+
+            await context.Service.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.Equal(
+                PluginStatus.Stopped,
+                pluginService.GetPluginStatus(firstPlugin.Id));
+            Assert.Equal(
+                PluginStatus.Stopped,
+                pluginService.GetPluginStatus(secondPlugin.Id));
+            Assert.Equal(1, firstPlugin.StopCount);
+            Assert.Equal(1, secondPlugin.StopCount);
+            Assert.DoesNotContain(
+                context.LogService.ErrorMessages,
+                message => message.Contains("超时", StringComparison.Ordinal));
+        }
+        finally
+        {
+            await context.Service.StopAsync();
+            context.Service.Dispose();
+            TryDeleteDirectory(context.TestDirectory);
+        }
+    }
+
+    [Fact]
+    public async Task StopAsync_WhenPluginStopTimesOut_EndsExitWaitWithoutMarkingPluginStopped()
+    {
+        var shutdownTimeout = TimeSpan.FromMilliseconds(300);
+        var context = CreateContext(
+            (logService, configService, pluginDirectory) => new AppStartupService(
+                logService,
+                pluginDirectory,
+                configService,
+                shutdownTimeout: shutdownTimeout));
+        HangingStopPlugin? hangingPlugin = null;
+
+        try
+        {
+            context.Service.Start();
+            var pluginService = Assert.IsAssignableFrom<IPluginService>(
+                context.Service.PluginService);
+
+            // Id 排在正常插件之前，用于验证挂起的停止不会阻塞其他插件。
+            hangingPlugin = new HangingStopPlugin("test.shutdown.a-hanging");
+            var normalPlugin = new RecordingStopPlugin("test.shutdown.b-normal");
+            Assert.True(pluginService.AddPlugin(hangingPlugin));
+            Assert.True(pluginService.AddPlugin(normalPlugin));
+            Assert.True(await pluginService.StartPluginAsync(hangingPlugin.Id));
+            Assert.True(await pluginService.StartPluginAsync(normalPlugin.Id));
+
+            var stopwatch = Stopwatch.StartNew();
+            await context.Service.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            stopwatch.Stop();
+
+            Assert.True(
+                stopwatch.Elapsed < TimeSpan.FromSeconds(5),
+                $"退出等待耗时过长：{stopwatch.Elapsed}。");
+            Assert.Equal(
+                PluginStatus.Stopped,
+                pluginService.GetPluginStatus(normalPlugin.Id));
+            Assert.Equal(1, normalPlugin.StopCount);
+            Assert.Equal(
+                PluginStatus.Stopping,
+                pluginService.GetPluginStatus(hangingPlugin.Id));
+            Assert.Equal(1, hangingPlugin.StopCount);
+            Assert.Contains(
+                context.LogService.ErrorMessages,
+                message => message.Contains("超时", StringComparison.Ordinal));
+
+            // 超时后没有取消停止任务：释放后插件仍能完成停止。
+            hangingPlugin.ReleaseStop();
+            await WaitForStatusAsync(
+                pluginService,
+                hangingPlugin.Id,
+                PluginStatus.Stopped);
+        }
+        finally
+        {
+            hangingPlugin?.ReleaseStop();
+            await context.Service.StopAsync();
+            context.Service.Dispose();
+            TryDeleteDirectory(context.TestDirectory);
+        }
+    }
+
+    [Fact]
+    public async Task StopAsync_CalledRepeatedly_DoesNotStopPluginsAgain()
+    {
+        var context = CreateContext();
+
+        try
+        {
+            context.Service.Start();
+            var pluginService = Assert.IsAssignableFrom<IPluginService>(
+                context.Service.PluginService);
+            var plugin = new RecordingStopPlugin("test.shutdown.repeat");
+            Assert.True(pluginService.AddPlugin(plugin));
+            Assert.True(await pluginService.StartPluginAsync(plugin.Id));
+
+            var firstStopTask = context.Service.StopAsync();
+            var secondStopTask = context.Service.StopAsync();
+            Assert.Same(firstStopTask, secondStopTask);
+
+            await firstStopTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+            var thirdStopTask = context.Service.StopAsync();
+            Assert.Same(firstStopTask, thirdStopTask);
+            await thirdStopTask;
+
+            Assert.Equal(1, plugin.StopCount);
+            Assert.Equal(
+                PluginStatus.Stopped,
+                pluginService.GetPluginStatus(plugin.Id));
+        }
+        finally
+        {
+            await context.Service.StopAsync();
+            context.Service.Dispose();
+            TryDeleteDirectory(context.TestDirectory);
+        }
+    }
+
+    [Fact]
+    public async Task StopAsync_WhenStopsFinishWithinTimeout_DoesNotLogTimeout()
+    {
+        var context = CreateContext(
+            (logService, configService, pluginDirectory) => new AppStartupService(
+                logService,
+                pluginDirectory,
+                configService,
+                shutdownTimeout: TimeSpan.FromSeconds(2)));
+
+        try
+        {
+            context.Service.Start();
+            var pluginService = Assert.IsAssignableFrom<IPluginService>(
+                context.Service.PluginService);
+            var plugin = new RecordingStopPlugin(
+                "test.shutdown.within-timeout",
+                TimeSpan.FromMilliseconds(100));
+            Assert.True(pluginService.AddPlugin(plugin));
+            Assert.True(await pluginService.StartPluginAsync(plugin.Id));
+
+            await context.Service.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.Equal(
+                PluginStatus.Stopped,
+                pluginService.GetPluginStatus(plugin.Id));
+            Assert.Equal(1, plugin.StopCount);
+            Assert.DoesNotContain(
+                context.LogService.ErrorMessages,
+                message => message.Contains("超时", StringComparison.Ordinal));
         }
         finally
         {
@@ -387,6 +577,69 @@ public sealed class AppStartupServiceTests
         {
             Values[key] = value;
             return true;
+        }
+    }
+
+    private sealed class RecordingStopPlugin(
+        string id,
+        TimeSpan stopDelay = default) : IPlugin
+    {
+        private int _stopCount;
+
+        public string Id { get; } = id;
+
+        public string Name => Id;
+
+        public bool AutoStart => false;
+
+        public int StopCount => Volatile.Read(ref _stopCount);
+
+        public Task StartAsync(CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.CompletedTask;
+        }
+
+        public async Task StopAsync()
+        {
+            Interlocked.Increment(ref _stopCount);
+
+            if (stopDelay > TimeSpan.Zero)
+            {
+                await Task.Delay(stopDelay).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private sealed class HangingStopPlugin(string id) : IPlugin
+    {
+        private readonly TaskCompletionSource _stopRelease =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _stopCount;
+
+        public string Id { get; } = id;
+
+        public string Name => Id;
+
+        public bool AutoStart => false;
+
+        public int StopCount => Volatile.Read(ref _stopCount);
+
+        public Task StartAsync(CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.CompletedTask;
+        }
+
+        public async Task StopAsync()
+        {
+            Interlocked.Increment(ref _stopCount);
+            await _stopRelease.Task.ConfigureAwait(false);
+        }
+
+        public void ReleaseStop()
+        {
+            _stopRelease.TrySetResult();
         }
     }
 }

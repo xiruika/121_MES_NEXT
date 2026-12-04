@@ -11,11 +11,15 @@ namespace Mes121.App.Services;
 /// </summary>
 internal sealed class AppStartupService : IDisposable
 {
+    internal static readonly TimeSpan DefaultShutdownTimeout =
+        TimeSpan.FromSeconds(10);
+
     private readonly object _stateSyncRoot = new();
     private readonly ILogService _logService;
     private readonly IConfigService? _configuredConfigService;
     private readonly Func<IPluginContext, IConfigService, PluginManager> _pluginManagerFactory;
     private readonly CancellationTokenSource _autoStartCancellation = new();
+    private readonly TimeSpan _shutdownTimeout;
 
     private IConfigService? _configService;
     private PluginManager? _pluginManager;
@@ -30,7 +34,8 @@ internal sealed class AppStartupService : IDisposable
         ILogService logService,
         string? pluginsDirectory = null,
         IConfigService? configService = null,
-        Func<IPluginContext, IConfigService, PluginManager>? pluginManagerFactory = null)
+        Func<IPluginContext, IConfigService, PluginManager>? pluginManagerFactory = null,
+        TimeSpan? shutdownTimeout = null)
     {
         _logService = logService ?? throw new ArgumentNullException(nameof(logService));
         _configuredConfigService = configService;
@@ -40,6 +45,17 @@ internal sealed class AppStartupService : IDisposable
                 pluginsDirectory,
                 pluginContext,
                 resolvedConfigService));
+
+        var resolvedShutdownTimeout = shutdownTimeout ?? DefaultShutdownTimeout;
+        if (resolvedShutdownTimeout <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(shutdownTimeout),
+                resolvedShutdownTimeout,
+                "插件停止等待超时必须大于零。");
+        }
+
+        _shutdownTimeout = resolvedShutdownTimeout;
     }
 
     /// <summary>
@@ -304,16 +320,42 @@ internal sealed class AppStartupService : IDisposable
         await Task.CompletedTask
             .ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
 
+        var stopAllTask = pluginManager.StopAllPluginsAsync();
         try
         {
-            await pluginManager
-                .StopAllPluginsAsync()
+            await stopAllTask
+                .WaitAsync(_shutdownTimeout)
                 .ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            _logService.Error(
+                $"退出时等待插件停止超时（上限 {_shutdownTimeout.TotalSeconds:0.###} 秒）。"
+                + $"仍未停止的插件：{GetUnfinishedPluginDescription(pluginManager)}。"
+                + "宿主结束退出等待；未完成的停止任务不会被取消，"
+                + "插件状态保持为停止任务当前的实际状态。");
         }
         catch (Exception exception)
         {
             _logService.Error("退出时停止全部插件失败。", exception);
         }
+    }
+
+    private static string GetUnfinishedPluginDescription(
+        PluginManager pluginManager)
+    {
+        var unfinishedPlugins = pluginManager
+            .GetAllPluginStatuses()
+            .Where(status => status.Value is PluginStatus.Starting
+                or PluginStatus.Running
+                or PluginStatus.Stopping)
+            .OrderBy(status => status.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(status => $"{status.Key}({status.Value})")
+            .ToArray();
+
+        return unfinishedPlugins.Length == 0
+            ? "无"
+            : string.Join("、", unfinishedPlugins);
     }
 
     private async Task RunAutoStartPluginsAsync(

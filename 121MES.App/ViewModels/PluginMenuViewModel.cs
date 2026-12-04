@@ -110,6 +110,10 @@ public sealed partial class PluginMenuViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private string? _selectedPluginErrorMessage;
 
+    /// <summary>获取当前选中插件是否允许启动。</summary>
+    [ObservableProperty]
+    private bool _canStartSelectedPlugin;
+
     /// <summary>获取当前选中插件是否允许停止。</summary>
     [ObservableProperty]
     private bool _canStopSelectedPlugin;
@@ -140,6 +144,22 @@ public sealed partial class PluginMenuViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
+    /// 启动当前选中插件并刷新状态和错误信息。
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanStartSelectedPlugin))]
+    private async Task StartSelectedPluginAsync()
+    {
+        var plugin = SelectedPlugin;
+        if (plugin is null)
+        {
+            return;
+        }
+
+        await _pluginService.StartPluginAsync(plugin.Id);
+        RefreshSelectedPluginStateFromService(plugin);
+    }
+
+    /// <summary>
     /// 停止当前选中插件并刷新状态和错误信息。
     /// </summary>
     [RelayCommand(CanExecute = nameof(CanStopSelectedPlugin))]
@@ -152,7 +172,7 @@ public sealed partial class PluginMenuViewModel : ObservableObject, IDisposable
         }
 
         await _pluginService.StopPluginAsync(plugin.Id);
-        RefreshSelectedPluginState(plugin);
+        RefreshSelectedPluginStateFromService(plugin);
     }
 
     /// <summary>
@@ -243,6 +263,11 @@ public sealed partial class PluginMenuViewModel : ObservableObject, IDisposable
     partial void OnCanStopSelectedPluginChanged(bool value)
     {
         StopSelectedPluginCommand.NotifyCanExecuteChanged();
+    }
+
+    partial void OnCanStartSelectedPluginChanged(bool value)
+    {
+        StartSelectedPluginCommand.NotifyCanExecuteChanged();
     }
 
     private void OnPluginStatusChanged(
@@ -336,6 +361,7 @@ public sealed partial class PluginMenuViewModel : ObservableObject, IDisposable
             SelectedPluginStatusText = "未选择";
             SelectedPluginError = null;
             SelectedPluginErrorMessage = null;
+            CanStartSelectedPlugin = false;
             CanStopSelectedPlugin = false;
             return;
         }
@@ -345,10 +371,61 @@ public sealed partial class PluginMenuViewModel : ObservableObject, IDisposable
         SelectedPluginStatusText = menuItem.StatusText;
         SelectedPluginError = menuItem.ErrorMessage;
         SelectedPluginErrorMessage = CreateErrorSummary(menuItem.ErrorMessage);
+        CanStartSelectedPlugin = menuItem.Status is
+            PluginStatus.Loaded or
+            PluginStatus.Stopped or
+            PluginStatus.Faulted;
         CanStopSelectedPlugin = menuItem.Status is
             PluginStatus.Loaded or
             PluginStatus.Running or
             PluginStatus.Faulted;
+    }
+
+    private void RefreshSelectedPluginStateFromService(IPlugin plugin)
+    {
+        if (_dispatcher.CheckAccess())
+        {
+            RefreshSelectedPluginStateFromServiceCore(plugin);
+            return;
+        }
+
+        if (_dispatcher.HasShutdownStarted || _dispatcher.HasShutdownFinished)
+        {
+            return;
+        }
+
+        try
+        {
+            _dispatcher.BeginInvoke(
+                DispatcherPriority.DataBind,
+                new Action(() => RefreshSelectedPluginStateFromServiceCore(plugin)));
+        }
+        catch (InvalidOperationException)
+        {
+            // 应用正在关闭时 Dispatcher 可能拒绝新的回调。
+        }
+    }
+
+    private void RefreshSelectedPluginStateFromServiceCore(IPlugin plugin)
+    {
+        if (Volatile.Read(ref _isDisposed) != 0)
+        {
+            return;
+        }
+
+        if (_menuItemsById.TryGetValue(plugin.Id, out var menuItem))
+        {
+            menuItem.RefreshStatus();
+        }
+
+        if (SelectedPlugin is not null
+            && string.Equals(
+                SelectedPlugin.Id,
+                plugin.Id,
+                StringComparison.OrdinalIgnoreCase))
+        {
+            RefreshSelectedPluginState(SelectedPlugin);
+        }
     }
 
     private void LoadDisabledPluginIds()

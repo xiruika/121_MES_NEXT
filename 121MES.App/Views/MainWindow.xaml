@@ -129,6 +129,13 @@
 
                     <StackPanel Grid.Column="1"
                                 Orientation="Horizontal">
+                        <Button x:Name="StartSelectedPluginButton"
+                                Margin="0,0,8,0"
+                                AutomationProperties.AutomationId="StartSelectedPluginButton"
+                                Padding="14,6"
+                                Command="{Binding PluginMenu.StartSelectedPluginCommand}"
+                                Content="启动插件"
+                                IsEnabled="{Binding PluginMenu.CanStartSelectedPlugin}" />
                         <Button Margin="0,0,8,0"
                                 AutomationProperties.AutomationId="StopSelectedPluginButton"
                                 Padding="14,6"

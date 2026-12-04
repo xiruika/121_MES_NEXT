@@ -39,7 +39,8 @@ public partial class App : Application
             if (_startupService is not null)
             {
                 // OnExit is synchronous; StopAsync moves plugin teardown off the
-                // UI context before this call waits for it to complete.
+                // UI context and bounds the plugin stop wait with the host
+                // shutdown timeout, so this call cannot wait forever.
                 _startupService.StopAsync().GetAwaiter().GetResult();
             }
         }

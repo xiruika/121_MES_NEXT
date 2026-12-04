@@ -19,6 +19,8 @@ public sealed class MainWindowPluginMenuTests
     private const string PluginAId = "test.running-a";
     private const string PluginBId = "test.running-b";
     private const string HeadlessPluginId = "test.headless";
+    private const string StartFailurePluginId = "test.start-failure";
+    private const string SlowPluginId = "test.slow";
 
     [Fact]
     public void MainWindow_ShowsSelectedPluginViewAndAllowsRemovedPluginToBeAddedAgain()
@@ -58,6 +60,8 @@ public sealed class MainWindowPluginMenuTests
                     window.FindName("SelectedPluginPage"));
                 var emptyPluginState = Assert.IsType<Border>(
                     window.FindName("EmptyPluginState"));
+                var startButton = Assert.IsType<Button>(
+                    window.FindName("StartSelectedPluginButton"));
 
                 Assert.Single(viewModel.PluginContent.PluginContents);
                 Assert.NotNull(viewModel.PluginContent.SelectedContent);
@@ -77,6 +81,10 @@ public sealed class MainWindowPluginMenuTests
                 Assert.Same(viewAItem, viewModel.PluginContent.SelectedContent);
                 window.UpdateLayout();
                 Assert.Same(viewA, pluginContent.Content);
+                Assert.Same(
+                    viewModel.PluginMenu.StartSelectedPluginCommand,
+                    startButton.Command);
+                Assert.False(startButton.IsEnabled);
                 Assert.Equal(Visibility.Visible, selectedPluginPage.Visibility);
                 Assert.Equal(Visibility.Collapsed, emptyPluginState.Visibility);
 
@@ -105,6 +113,8 @@ public sealed class MainWindowPluginMenuTests
                 Assert.Equal(PluginStatus.Running, context.Manager.GetPluginStatus(PluginBId));
                 Assert.False(GetBooleanProperty(pluginA, "WorkerRunning"));
                 Assert.True(GetBooleanProperty(pluginB, "WorkerRunning"));
+                window.UpdateLayout();
+                Assert.True(startButton.IsEnabled);
                 Assert.True(viewModel.CanRemoveSelectedPluginView);
 
                 var removeTask = viewModel.RemoveSelectedPluginViewCommand.ExecuteAsync(null);
@@ -379,6 +389,356 @@ public sealed class MainWindowPluginMenuTests
         });
     }
 
+    [Fact]
+    public void StartSelectedPluginCommand_StartsLoadedPlugin_AndDisablesStartWhileRunning()
+    {
+        RunOnStaThread(() =>
+        {
+            var context = CreateManager();
+            MainWindowViewModel? viewModel = null;
+
+            try
+            {
+                context.Manager.LoadPlugins();
+                IPluginService pluginService = context.Manager;
+                viewModel = new MainWindowViewModel(
+                    pluginService,
+                    context.LogService);
+                var plugin = viewModel.PluginMenu.PluginItems
+                    .Single(item => item.Id == PluginBId)
+                    .Plugin;
+
+                Assert.False(plugin.AutoStart);
+                viewModel.PluginMenu.SelectedPlugin = plugin;
+
+                Assert.Equal(
+                    PluginStatus.Loaded,
+                    viewModel.PluginMenu.SelectedPluginStatus);
+                Assert.True(viewModel.PluginMenu.CanStartSelectedPlugin);
+                Assert.True(
+                    viewModel.PluginMenu.StartSelectedPluginCommand.CanExecute(null));
+
+                var startTask =
+                    viewModel.PluginMenu.StartSelectedPluginCommand
+                        .ExecuteAsync(null);
+                PumpDispatcherUntil(startTask);
+
+                Assert.Equal(
+                    PluginStatus.Running,
+                    pluginService.GetPluginStatus(PluginBId));
+                Assert.Equal(
+                    PluginStatus.Running,
+                    viewModel.PluginMenu.SelectedPluginStatus);
+                Assert.False(viewModel.PluginMenu.CanStartSelectedPlugin);
+                Assert.False(
+                    viewModel.PluginMenu.StartSelectedPluginCommand.CanExecute(null));
+                Assert.True(viewModel.PluginMenu.CanStopSelectedPlugin);
+                Assert.Equal(1, GetIntProperty(plugin, "StartCount"));
+                Assert.True(GetBooleanProperty(plugin, "WorkerRunning"));
+            }
+            finally
+            {
+                viewModel?.Dispose();
+                PumpDispatcherUntil(context.Manager.StopAllPluginsAsync());
+                TryDeleteDirectory(context.TestDirectory);
+            }
+        });
+    }
+
+    [Fact]
+    public void StartSelectedPluginCommand_RestartsStoppedPlugin()
+    {
+        RunOnStaThread(() =>
+        {
+            var context = CreateManager();
+            MainWindowViewModel? viewModel = null;
+
+            try
+            {
+                context.Manager.LoadPlugins();
+                IPluginService pluginService = context.Manager;
+                viewModel = new MainWindowViewModel(
+                    pluginService,
+                    context.LogService);
+                var plugin = viewModel.PluginMenu.PluginItems
+                    .Single(item => item.Id == PluginBId)
+                    .Plugin;
+                viewModel.PluginMenu.SelectedPlugin = plugin;
+
+                PumpDispatcherUntil(
+                    viewModel.PluginMenu.StartSelectedPluginCommand
+                        .ExecuteAsync(null));
+                PumpDispatcherUntil(
+                    viewModel.PluginMenu.StopSelectedPluginCommand
+                        .ExecuteAsync(null));
+
+                Assert.Equal(
+                    PluginStatus.Stopped,
+                    pluginService.GetPluginStatus(PluginBId));
+                Assert.True(viewModel.PluginMenu.CanStartSelectedPlugin);
+
+                PumpDispatcherUntil(
+                    viewModel.PluginMenu.StartSelectedPluginCommand
+                        .ExecuteAsync(null));
+
+                Assert.Equal(
+                    PluginStatus.Running,
+                    pluginService.GetPluginStatus(PluginBId));
+                Assert.Equal(2, GetIntProperty(plugin, "StartCount"));
+                Assert.Equal(1, GetIntProperty(plugin, "StopCount"));
+                Assert.True(viewModel.PluginMenu.CanStopSelectedPlugin);
+                Assert.False(viewModel.PluginMenu.CanStartSelectedPlugin);
+            }
+            finally
+            {
+                viewModel?.Dispose();
+                PumpDispatcherUntil(context.Manager.StopAllPluginsAsync());
+                TryDeleteDirectory(context.TestDirectory);
+            }
+        });
+    }
+
+    [Fact]
+    public void StartSelectedPluginCommand_FaultedPluginCanRetryAndShowsError()
+    {
+        RunOnStaThread(() =>
+        {
+            var context = CreateManager();
+            MainWindowViewModel? viewModel = null;
+
+            try
+            {
+                context.Manager.LoadPlugins();
+                IPluginService pluginService = context.Manager;
+                viewModel = new MainWindowViewModel(
+                    pluginService,
+                    context.LogService);
+                var plugin = viewModel.PluginMenu.PluginItems
+                    .Single(item => item.Id == StartFailurePluginId)
+                    .Plugin;
+                viewModel.PluginMenu.SelectedPlugin = plugin;
+
+                Assert.Equal(
+                    PluginStatus.Loaded,
+                    viewModel.PluginMenu.SelectedPluginStatus);
+                Assert.True(viewModel.PluginMenu.CanStartSelectedPlugin);
+
+                PumpDispatcherUntil(
+                    viewModel.PluginMenu.StartSelectedPluginCommand
+                        .ExecuteAsync(null));
+
+                Assert.Equal(
+                    PluginStatus.Faulted,
+                    pluginService.GetPluginStatus(StartFailurePluginId));
+                Assert.True(viewModel.PluginMenu.CanStartSelectedPlugin);
+                Assert.True(
+                    viewModel.PluginMenu.StartSelectedPluginCommand.CanExecute(null));
+                Assert.Contains(
+                    "测试启动失败",
+                    viewModel.PluginMenu.SelectedPluginErrorMessage,
+                    StringComparison.Ordinal);
+                Assert.Equal(1, GetIntProperty(plugin, "StartCount"));
+
+                // Faulted 状态应允许再次尝试启动。
+                PumpDispatcherUntil(
+                    viewModel.PluginMenu.StartSelectedPluginCommand
+                        .ExecuteAsync(null));
+
+                Assert.Equal(
+                    PluginStatus.Faulted,
+                    pluginService.GetPluginStatus(StartFailurePluginId));
+                Assert.Equal(2, GetIntProperty(plugin, "StartCount"));
+                Assert.True(viewModel.PluginMenu.CanStartSelectedPlugin);
+                Assert.Contains(
+                    "测试启动失败",
+                    viewModel.PluginMenu.SelectedPluginErrorMessage,
+                    StringComparison.Ordinal);
+            }
+            finally
+            {
+                viewModel?.Dispose();
+                PumpDispatcherUntil(context.Manager.StopAllPluginsAsync());
+                TryDeleteDirectory(context.TestDirectory);
+            }
+        });
+    }
+
+    [Fact]
+    public void StartSelectedPluginCommand_IsDisabledWhilePluginIsStarting()
+    {
+        RunOnStaThread(() =>
+        {
+            var context = CreateManager();
+            MainWindowViewModel? viewModel = null;
+
+            try
+            {
+                context.Manager.LoadPlugins();
+                IPluginService pluginService = context.Manager;
+                viewModel = new MainWindowViewModel(
+                    pluginService,
+                    context.LogService);
+                var plugin = viewModel.PluginMenu.PluginItems
+                    .Single(item => item.Id == SlowPluginId)
+                    .Plugin;
+                viewModel.PluginMenu.SelectedPlugin = plugin;
+
+                var startTask =
+                    viewModel.PluginMenu.StartSelectedPluginCommand
+                        .ExecuteAsync(null);
+
+                Assert.Equal(
+                    PluginStatus.Starting,
+                    viewModel.PluginMenu.SelectedPluginStatus);
+                Assert.False(viewModel.PluginMenu.CanStartSelectedPlugin);
+                Assert.False(
+                    viewModel.PluginMenu.StartSelectedPluginCommand.CanExecute(null));
+                Assert.False(viewModel.PluginMenu.CanStopSelectedPlugin);
+                Assert.False(
+                    viewModel.PluginMenu.StopSelectedPluginCommand.CanExecute(null));
+
+                PumpDispatcherUntil(startTask);
+
+                Assert.Equal(
+                    PluginStatus.Running,
+                    pluginService.GetPluginStatus(SlowPluginId));
+                Assert.Equal(
+                    PluginStatus.Running,
+                    viewModel.PluginMenu.SelectedPluginStatus);
+                Assert.True(viewModel.PluginMenu.CanStopSelectedPlugin);
+                Assert.False(viewModel.PluginMenu.CanStartSelectedPlugin);
+            }
+            finally
+            {
+                viewModel?.Dispose();
+                PumpDispatcherUntil(context.Manager.StopAllPluginsAsync());
+                TryDeleteDirectory(context.TestDirectory);
+            }
+        });
+    }
+
+    [Fact]
+    public void StopSelectedPluginCommand_IsDisabledWhileStopping_ThenStartWorksAgain()
+    {
+        RunOnStaThread(() =>
+        {
+            var context = CreateManager();
+            MainWindowViewModel? viewModel = null;
+
+            try
+            {
+                context.Manager.LoadPlugins();
+                IPluginService pluginService = context.Manager;
+                viewModel = new MainWindowViewModel(
+                    pluginService,
+                    context.LogService);
+                var plugin = viewModel.PluginMenu.PluginItems
+                    .Single(item => item.Id == SlowPluginId)
+                    .Plugin;
+                viewModel.PluginMenu.SelectedPlugin = plugin;
+
+                PumpDispatcherUntil(
+                    viewModel.PluginMenu.StartSelectedPluginCommand
+                        .ExecuteAsync(null));
+                Assert.Equal(
+                    PluginStatus.Running,
+                    pluginService.GetPluginStatus(SlowPluginId));
+
+                var stopTask =
+                    viewModel.PluginMenu.StopSelectedPluginCommand
+                        .ExecuteAsync(null);
+
+                Assert.Equal(
+                    PluginStatus.Stopping,
+                    viewModel.PluginMenu.SelectedPluginStatus);
+                Assert.False(viewModel.PluginMenu.CanStartSelectedPlugin);
+                Assert.False(viewModel.PluginMenu.CanStopSelectedPlugin);
+                Assert.False(
+                    viewModel.PluginMenu.StopSelectedPluginCommand.CanExecute(null));
+
+                PumpDispatcherUntil(stopTask);
+
+                Assert.Equal(
+                    PluginStatus.Stopped,
+                    pluginService.GetPluginStatus(SlowPluginId));
+                Assert.True(viewModel.PluginMenu.CanStartSelectedPlugin);
+                Assert.False(viewModel.PluginMenu.CanStopSelectedPlugin);
+
+                PumpDispatcherUntil(
+                    viewModel.PluginMenu.StartSelectedPluginCommand
+                        .ExecuteAsync(null));
+
+                Assert.Equal(
+                    PluginStatus.Running,
+                    pluginService.GetPluginStatus(SlowPluginId));
+                Assert.Equal(2, GetIntProperty(plugin, "StartCount"));
+                Assert.Equal(1, GetIntProperty(plugin, "StopCount"));
+            }
+            finally
+            {
+                viewModel?.Dispose();
+                PumpDispatcherUntil(context.Manager.StopAllPluginsAsync());
+                TryDeleteDirectory(context.TestDirectory);
+            }
+        });
+    }
+
+    [Fact]
+    public void RemovedPluginView_WhenReselected_CanBeStarted()
+    {
+        RunOnStaThread(() =>
+        {
+            var context = CreateManager();
+            MainWindowViewModel? viewModel = null;
+
+            try
+            {
+                context.Manager.LoadPlugins();
+                IPluginService pluginService = context.Manager;
+                viewModel = new MainWindowViewModel(
+                    pluginService,
+                    context.LogService);
+                var plugin = viewModel.PluginMenu.PluginItems
+                    .Single(item => item.Id == PluginBId)
+                    .Plugin;
+                viewModel.PluginMenu.SelectedPlugin = plugin;
+
+                Assert.True(viewModel.CanRemoveSelectedPluginView);
+                PumpDispatcherUntil(
+                    viewModel.RemoveSelectedPluginViewCommand
+                        .ExecuteAsync(null));
+
+                Assert.Null(pluginService.GetPluginById(PluginBId));
+                Assert.Null(viewModel.PluginMenu.SelectedPlugin);
+                Assert.False(viewModel.PluginContent.Contains(plugin));
+
+                // 重新选择菜单项时应自动重新注册插件并恢复界面。
+                viewModel.PluginMenu.SelectedPlugin = plugin;
+
+                Assert.Same(plugin, pluginService.GetPluginById(PluginBId));
+                Assert.Equal(
+                    PluginStatus.Loaded,
+                    viewModel.PluginMenu.SelectedPluginStatus);
+                Assert.True(viewModel.PluginMenu.CanStartSelectedPlugin);
+                Assert.True(viewModel.PluginContent.Contains(plugin));
+
+                PumpDispatcherUntil(
+                    viewModel.PluginMenu.StartSelectedPluginCommand
+                        .ExecuteAsync(null));
+
+                Assert.Equal(
+                    PluginStatus.Running,
+                    pluginService.GetPluginStatus(PluginBId));
+            }
+            finally
+            {
+                viewModel?.Dispose();
+                PumpDispatcherUntil(context.Manager.StopAllPluginsAsync());
+                TryDeleteDirectory(context.TestDirectory);
+            }
+        });
+    }
+
     private static (
         PluginManager Manager,
         TestLogService LogService,
@@ -455,11 +815,25 @@ public sealed class MainWindowPluginMenuTests
             ?? throw new InvalidOperationException($"无法读取属性：{propertyName}"));
     }
 
+    private static int GetIntProperty(IPlugin plugin, string propertyName)
+    {
+        return (int)(plugin.GetType()
+            .GetProperty(propertyName)?
+            .GetValue(plugin)
+            ?? throw new InvalidOperationException($"无法读取属性：{propertyName}"));
+    }
+
     private static void RunOnStaThread(Action action)
     {
         Exception? exception = null;
         var thread = new Thread(() =>
         {
+            // 与真实 WPF 应用一致，让 AsyncRelayCommand 的续延回到 Dispatcher，
+            // 避免命令完成后在线程池线程刷新按钮状态导致跨线程访问。
+            SynchronizationContext.SetSynchronizationContext(
+                new DispatcherSynchronizationContext(
+                    Dispatcher.CurrentDispatcher));
+
             try
             {
                 action();

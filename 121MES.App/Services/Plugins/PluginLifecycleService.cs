@@ -313,6 +313,8 @@ internal sealed class PluginLifecycleService
 
     /// <summary>
     /// 异步停止全部已注册插件。
+    /// 各插件的停止任务同时启动；单个插件停止失败或长时间未返回
+    /// 不会阻止其他插件进入停止流程。
     /// </summary>
     public async Task StopAllPluginsAsync()
     {
@@ -321,18 +323,26 @@ internal sealed class PluginLifecycleService
             .OrderBy(registration => registration.Id, StringComparer.OrdinalIgnoreCase)
             .ToArray();
 
-        foreach (var registration in registrations)
+        var stopTasks = new Task[registrations.Length];
+        for (var index = 0; index < registrations.Length; index++)
         {
-            try
-            {
-                await StopPluginAsync(registration).ConfigureAwait(false);
-            }
-            catch (Exception exception)
-            {
-                _logService.Error(
-                    $"停止插件“{registration.Id}”时发生未处理异常，已继续停止其他插件。",
-                    exception);
-            }
+            stopTasks[index] = StopPluginSafelyAsync(registrations[index]);
+        }
+
+        await Task.WhenAll(stopTasks).ConfigureAwait(false);
+    }
+
+    private async Task StopPluginSafelyAsync(PluginRegistration registration)
+    {
+        try
+        {
+            await StopPluginAsync(registration).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            _logService.Error(
+                $"停止插件“{registration.Id}”时发生未处理异常，已继续停止其他插件。",
+                exception);
         }
     }
 
