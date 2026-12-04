@@ -107,14 +107,12 @@ public sealed partial class PluginContentViewModel : ObservableObject
 
     private PluginContentViewItem CreateContentItem(IPlugin plugin)
     {
-        object content;
+        FrameworkElement content;
         try
         {
-            var view = plugin.CreateView();
-            content = view is null
-                ? CreateFallbackContent(
-                    $"插件“{plugin.Name}”未提供可显示的界面。")
-                : view;
+            content = plugin.CreateView()
+                ?? CreateFallbackContent(
+                    $"插件“{plugin.Name}”未提供可显示的界面。");
         }
         catch (NotSupportedException)
         {

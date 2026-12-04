@@ -8,6 +8,7 @@
     <UseWPF>true</UseWPF>
     <EnableDynamicLoading>true</EnableDynamicLoading>
     <IsPackable>false</IsPackable>
+    <PluginPackageName>SamplePlugin</PluginPackageName>
   </PropertyGroup>
 
   <ItemGroup>
@@ -17,25 +18,6 @@
     </ProjectReference>
   </ItemGroup>
 
-  <Target Name="CopySamplePluginToApp" AfterTargets="Build">
-    <PropertyGroup>
-      <SamplePluginDeployDirectory>$(MSBuildThisFileDirectory)..\121MES.App\bin\$(Configuration)\$(TargetFramework)\Plugins\SamplePlugin\</SamplePluginDeployDirectory>
-    </PropertyGroup>
-
-    <MakeDir Directories="$(SamplePluginDeployDirectory)" />
-
-    <ItemGroup>
-      <SamplePluginFiles Include="$(TargetPath)" />
-      <SamplePluginFiles Include="$(TargetDir)$(TargetName).deps.json"
-                         Condition="Exists('$(TargetDir)$(TargetName).deps.json')" />
-      <SamplePluginFiles Include="$(TargetDir)CommunityToolkit.Mvvm.dll"
-                         Condition="Exists('$(TargetDir)CommunityToolkit.Mvvm.dll')" />
-      <SamplePluginFiles Include="$(MSBuildThisFileDirectory)plugin.json" />
-    </ItemGroup>
-
-    <Copy SourceFiles="@(SamplePluginFiles)"
-          DestinationFolder="$(SamplePluginDeployDirectory)"
-          SkipUnchangedFiles="true" />
-  </Target>
+  <Import Project="..\build\PluginDeployment.targets" />
 
 </Project>

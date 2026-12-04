@@ -8,6 +8,8 @@
 # Build outputs
 bin/
 obj/
+TestResults/
+*.binlog
 
 # Binary files
 *.exe

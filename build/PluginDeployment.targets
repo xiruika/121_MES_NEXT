@@ -1,0 +1,43 @@
+<Project>
+
+  <PropertyGroup>
+    <PluginHostAssemblyFileName Condition="'$(PluginHostAssemblyFileName)' == ''">121MES.Contracts.dll</PluginHostAssemblyFileName>
+    <PluginDeployDirectory Condition="'$(PluginDeployDirectory)' == ''">$(MSBuildThisFileDirectory)..\121MES.App\bin\$(Configuration)\$(TargetFramework)\Plugins\$(PluginPackageName)\</PluginDeployDirectory>
+  </PropertyGroup>
+
+  <Target Name="DeployPluginToApp" AfterTargets="Build">
+    <Error Condition="'$(PluginPackageName)' == ''"
+           Text="PluginPackageName must be set before deploying plugin $(MSBuildProjectFullPath)." />
+    <Error Condition="!Exists('$(TargetDir)$(TargetName).deps.json')"
+           Text="Plugin dependency manifest was not generated: $(TargetDir)$(TargetName).deps.json" />
+    <Error Condition="!Exists('$(MSBuildProjectDirectory)\plugin.json')"
+           Text="Plugin manifest was not found: $(MSBuildProjectDirectory)\plugin.json" />
+
+    <MakeDir Directories="$(PluginDeployDirectory)" />
+
+    <ItemGroup>
+      <_PluginDeploymentFile Include="@(RuntimeCopyLocalItems)"
+                             Condition="'%(RuntimeCopyLocalItems.Filename)%(RuntimeCopyLocalItems.Extension)' != '$(PluginHostAssemblyFileName)'">
+        <DeploymentRelativePath>%(RuntimeCopyLocalItems.DestinationSubPath)</DeploymentRelativePath>
+      </_PluginDeploymentFile>
+      <_PluginDeploymentFile Include="@(NativeCopyLocalItems)"
+                             Condition="'%(NativeCopyLocalItems.Filename)%(NativeCopyLocalItems.Extension)' != '$(PluginHostAssemblyFileName)'">
+        <DeploymentRelativePath>%(NativeCopyLocalItems.DestinationSubPath)</DeploymentRelativePath>
+      </_PluginDeploymentFile>
+      <_PluginDeploymentFile Include="$(TargetPath)">
+        <DeploymentRelativePath>$(TargetFileName)</DeploymentRelativePath>
+      </_PluginDeploymentFile>
+      <_PluginDeploymentFile Include="$(TargetDir)$(TargetName).deps.json">
+        <DeploymentRelativePath>$(TargetName).deps.json</DeploymentRelativePath>
+      </_PluginDeploymentFile>
+      <_PluginDeploymentFile Include="$(MSBuildProjectDirectory)\plugin.json">
+        <DeploymentRelativePath>plugin.json</DeploymentRelativePath>
+      </_PluginDeploymentFile>
+    </ItemGroup>
+
+    <Copy SourceFiles="@(_PluginDeploymentFile)"
+          DestinationFiles="@(_PluginDeploymentFile->'$(PluginDeployDirectory)%(DeploymentRelativePath)')"
+          SkipUnchangedFiles="true" />
+  </Target>
+
+</Project>

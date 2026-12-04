@@ -37,9 +37,13 @@ public interface IPlugin
     }
 
     /// <summary>
-    /// 创建插件界面。
+    /// 创建插件界面；纯后台插件不需要提供界面。
     /// </summary>
-    FrameworkElement CreateView();
+    /// <returns>插件界面；返回 <see langword="null"/> 表示无界面。</returns>
+    FrameworkElement? CreateView()
+    {
+        return null;
+    }
 
     /// <summary>
     /// 异步启动插件。

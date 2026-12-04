@@ -1,0 +1,826 @@
+# 121MES.Next 插件开发指南
+
+本文面向第一次参与本项目的 C#/WPF 开发者。目标是：
+
+- 看懂宿主和插件是如何连接起来的。
+- 复制现有示例，独立新建一个插件。
+- 不改 `121MES.App` 的源码，也能让宿主发现、显示和启停插件。
+- 会编译、部署并运行项目测试。
+
+本文所有代码都以当前仓库中的 `121MES.SamplePlugin`、`121MES.Contracts`、
+`121MES.App` 和 `121MES.Tests` 为基准。开始新插件前，建议先完整阅读
+`121MES.SamplePlugin`。
+
+## 1. 项目整体架构
+
+`121MES.App` 是 WPF 宿主，负责插件发现、加载、注册、菜单展示和生命周期管理。
+插件只通过 `121MES.Contracts` 中的公共接口与宿主协作。
+
+```text
+121MES.App（WPF 宿主）
+├─ App.xaml.cs
+│  └─ AppStartupService
+│     ├─ ConfigService
+│     ├─ PluginContext
+│     └─ PluginManager
+│        ├─ 扫描 Plugins 下一级插件目录
+│        ├─ 读取 plugin.json
+│        ├─ 创建插件实例并调用 Initialize(IPluginContext)
+│        └─ 注册插件、启动 AutoStart 插件
+├─ MainWindowViewModel
+│  ├─ PluginMenuViewModel
+│  └─ PluginContentViewModel
+│     └─ 调用 IPlugin.CreateView()
+
+121MES.Contracts（宿主和插件共同引用的公共契约）
+└─ IPlugin、IPluginContext、IPluginService、日志和配置接口
+```
+
+启动顺序如下：
+
+1. `App.OnStartup` 创建 `AppStartupService`。
+2. `PluginManager.LoadPlugins()` 扫描程序目录下的 `Plugins`。
+3. 每个直属子目录被视为一个插件包，并从包目录读取 `plugin.json`。
+4. 宿主加载入口 DLL，创建其中可实例化的 `IPlugin` 实现。
+5. 宿主调用插件的 `Initialize(IPluginContext)`，然后注册插件。
+6. 主窗口创建插件菜单；用户选中插件时，宿主调用 `CreateView()` 显示界面。
+7. 主窗口显示后，宿主异步启动 `AutoStart == true` 的插件。
+8. 程序退出时，宿主调用 `StopAllPluginsAsync()` 停止全部插件。
+
+某个插件包加载失败时，宿主会记录日志并继续加载其他插件。
+
+## 2. 五个项目分别负责什么
+
+解决方案中共有五个项目：
+
+| 项目 | 职责 | 主要内容 |
+| --- | --- | --- |
+| `121MES.App` | WPF 宿主 | 启动、插件发现与加载、菜单、内容区域、配置、日志、插件生命周期 |
+| `121MES.Contracts` | 公共契约 | `IPlugin`、`IPluginContext`、`IPluginService`、`ILogService`、`IConfigService` |
+| `121MES.SamplePlugin` | 标准插件示例 | `ExamplePlugin`、`SamplePluginBase`、ViewModel、View、`plugin.json` |
+| `121MES.TestPlugins` | 测试插件集合 | 用于验证加载、启停、上下文、无界面插件和异常隔离的多个 `IPlugin` 实现 |
+| `121MES.Tests` | xUnit 测试 | 契约、插件加载安全、生命周期、菜单、上下文、配置和日志测试 |
+
+项目引用关系如下：
+
+```text
+121MES.App
+└─ 121MES.Contracts
+
+121MES.SamplePlugin
+└─ 121MES.Contracts
+
+121MES.TestPlugins
+└─ 121MES.Contracts
+
+121MES.Tests
+├─ 121MES.App
+├─ 121MES.Contracts
+├─ 121MES.SamplePlugin
+└─ 121MES.TestPlugins
+```
+
+插件项目不能引用 `121MES.App`。如果插件需要新的宿主能力，应先评估是否要把它作为
+公共契约加入 `121MES.Contracts`，不要依赖 `121MES.App` 的内部实现。
+
+## 3. MVVM 的使用规则
+
+本项目使用 WPF 数据绑定和 `CommunityToolkit.Mvvm`，规则如下：
+
+- View 是 XAML 中的 `UserControl`。
+- View 的 code-behind 只负责调用 `InitializeComponent()`。
+- ViewModel 负责界面状态、命令和界面操作。
+- ViewModel 继承 `ObservableObject`，类声明为 `partial`。
+- ViewModel 字段使用 `[ObservableProperty]`，工具包会生成对应属性。
+- 方法使用 `[RelayCommand]`，工具包会生成对应命令。
+- XAML 只通过 `{Binding ...}` 读取 ViewModel 的属性和命令。
+- 插件实现类负责创建 View 和 ViewModel，并把 ViewModel 设置为 View 的 `DataContext`。
+- 一个插件的 View 和 ViewModel 放在该插件自己的项目中，不放进宿主。
+
+当前示例 ViewModel 中的声明方式如下：
+
+```csharp
+public sealed partial class SamplePluginViewModel : ObservableObject
+{
+    public SamplePluginViewModel(string title, string description)
+    {
+        Title = title;
+        Description = description;
+    }
+
+    public string Title { get; }
+
+    public string Description { get; }
+
+    [ObservableProperty]
+    private string _status = "插件已加载，等待启动。";
+
+    [ObservableProperty]
+    private string _feedback = "点击按钮可验证命令和 MVVM 数据绑定。";
+
+    [RelayCommand]
+    private void PerformSampleAction()
+    {
+        Feedback = $"{Title}的按钮已通过 RelayCommand 调用 ViewModel。";
+    }
+}
+```
+
+上面的声明会生成：
+
+- `Status` 可绑定属性。
+- `Feedback` 可绑定属性。
+- `PerformSampleActionCommand` 可绑定命令。
+
+绑定完成后，不要继续在 View 的 code-behind 中写业务逻辑，也不要在 View 中直接
+访问插件生命周期对象或宿主内部服务。
+
+后台线程更新与 WPF 控件绑定的属性时，应切回 UI 线程。简单界面插件通常只在
+`RelayCommand` 中更新状态，不需要自己管理线程。
+
+## 4. 插件目录结构
+
+带界面的插件建议使用下面的源码结构。该结构与 `121MES.SamplePlugin` 一致：
+
+```text
+121MES.MyPlugin/
+├─ 121MES.MyPlugin.csproj
+├─ MyPlugin.cs
+├─ plugin.json
+├─ ViewModels/
+│  └─ MyPluginViewModel.cs
+└─ Views/
+   ├─ MyPluginView.xaml
+   └─ MyPluginView.xaml.cs
+```
+
+当前示例的真实结构为：
+
+```text
+121MES.SamplePlugin/
+├─ 121MES.SamplePlugin.csproj
+├─ ExamplePlugin.cs
+├─ plugin.json
+├─ ViewModels/
+│  └─ SamplePluginViewModel.cs
+└─ Views/
+   ├─ SamplePluginView.xaml
+   └─ SamplePluginView.xaml.cs
+```
+
+纯后台插件可以没有 `ViewModels` 和 `Views`，也不需要实现 `CreateView()`。
+`121MES.TestPlugins/HeadlessTestPlugin.cs` 就是一个无界面示例。
+
+插件编译后，运行包目录结构如下：
+
+```text
+121MES.App/bin/Debug/net10.0-windows/Plugins/SamplePlugin/
+├─ 121MES.SamplePlugin.dll
+├─ 121MES.SamplePlugin.deps.json
+├─ plugin.json
+└─ 插件的私有运行时依赖
+```
+
+`121MES.Contracts.dll` 由宿主统一提供，不复制到插件包。不要复制源码目录中的
+`bin`、`obj` 或 `.vs`。
+
+## 5. plugin.json 格式
+
+当前 `121MES.SamplePlugin/plugin.json` 内容为：
+
+```json
+{
+  "entryAssembly": "121MES.SamplePlugin.dll"
+}
+```
+
+当前宿主的插件清单只读取一个字段：
+
+| 字段 | 是否必需 | 说明 |
+| --- | --- | --- |
+| `entryAssembly` | 推荐必需 | 插件目录顶层的入口 DLL 文件名 |
+
+规则：
+
+- `entryAssembly` 只能是文件名，不能是绝对路径或子目录路径。
+- 文件扩展名必须是 `.dll`。
+- 指定的 DLL 必须位于该插件包的顶层目录。
+- 插件的 `Id` 和 `Name` 不写在 `plugin.json` 中，而由 `IPlugin` 实现提供。
+- 共享部署目标要求存在 `plugin.json`，因此不要依赖宿主的自动推断逻辑。
+- 如果清单无效或入口 DLL 不存在，该插件包会加载失败并写入日志。
+
+不要增加 `id`、`name` 等其他字段并期待宿主读取；当前实现没有使用这些字段。
+
+## 6. 如何新建插件
+
+推荐直接复制 `121MES.SamplePlugin`，不要从空项目开始。步骤如下：
+
+1. 将 `121MES.SamplePlugin` 复制为 `121MES.MyPlugin`。
+2. 删除复制目录中的 `bin`、`obj` 和 `.vs`。
+3. 将项目文件重命名为 `121MES.MyPlugin.csproj`。
+4. 将命名空间 `Mes121.SamplePlugin` 改为 `Mes121.MyPlugin`。
+5. 将 `ExamplePlugin` 改为实际插件类名，例如 `MyPlugin`。
+6. 将 `SamplePluginViewModel` 改为 `MyPluginViewModel`。
+7. 将 `SamplePluginView` 改为 `MyPluginView`，并同步修改 XAML 的 `x:Class`。
+8. 将 `SamplePluginBase` 改为自己的基类名，或继续保留后重命名。
+9. 修改插件 `Id` 和 `Name`，`Id` 必须全局唯一并长期稳定。
+10. 修改 `PluginPackageName` 和 `plugin.json` 的 `entryAssembly`。
+11. 编译插件项目，确认部署目录已经生成。
+12. 如需统一编译，可将新项目加入 `121MES.Next.sln`；不需要让 `121MES.App` 引用插件。
+
+新的项目文件应与当前示例保持相同的关键设置。下面是按 `SamplePlugin` 结构改名为
+`MyPlugin` 后的结果：
+
+```xml
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RootNamespace>Mes121.MyPlugin</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <UseWPF>true</UseWPF>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <IsPackable>false</IsPackable>
+    <PluginPackageName>MyPlugin</PluginPackageName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
+    <ProjectReference Include="..\121MES.Contracts\121MES.Contracts.csproj">
+      <Private>false</Private>
+    </ProjectReference>
+  </ItemGroup>
+
+  <Import Project="..\build\PluginDeployment.targets" />
+
+</Project>
+```
+
+关键设置不能漏掉：
+
+- `TargetFramework` 与宿主一致，目前是 `net10.0-windows`。
+- 有 WPF 界面时设置 `<UseWPF>true</UseWPF>`。
+- 设置 `<EnableDynamicLoading>true</EnableDynamicLoading>`。
+- `121MES.Contracts` 的引用必须设置 `<Private>false</Private>`。
+- 设置唯一的 `<PluginPackageName>`，它决定运行时插件目录名。
+- 导入 `..\build\PluginDeployment.targets`。
+
+新的 `plugin.json`：
+
+```json
+{
+  "entryAssembly": "121MES.MyPlugin.dll"
+}
+```
+
+加载器不会强制这三个名称完全相同：`plugin.json` 必须指向真实入口 DLL，
+`PluginPackageName` 只决定部署目录名。但名称不一致会很难排查问题，建议保持：
+
+```text
+项目：121MES.MyPlugin
+入口 DLL：121MES.MyPlugin.dll
+PluginPackageName：MyPlugin
+运行时目录：Plugins\MyPlugin
+```
+
+## 7. 如何实现 IPlugin
+
+`IPlugin` 的当前定义位于 `121MES.Contracts/IPlugin.cs`。插件必须提供：
+
+- `Id`：非空且全局唯一的标识，宿主按不区分大小写的方式检查重复。
+- `Name`：显示在左侧插件菜单中的名称。
+- `AutoStart`：是否由宿主在启动完成后自动启动。
+- `StartAsync`：开始插件运行。
+- `StopAsync`：停止插件并释放本次运行资源。
+
+`Initialize(IPluginContext context)` 和 `CreateView()` 在接口中有默认实现，但需要
+使用插件上下文或显示界面时应覆盖它们。
+
+当前接口的核心签名如下：
+
+```csharp
+public interface IPlugin
+{
+    string Id { get; }
+
+    string Name { get; }
+
+    bool AutoStart { get; }
+
+    void Initialize(IPluginContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+    }
+
+    FrameworkElement? CreateView()
+    {
+        return null;
+    }
+
+    Task StartAsync(CancellationToken cancellationToken);
+
+    Task StopAsync();
+}
+```
+
+宿主通过 `Activator.CreateInstance(type)` 创建插件，因此插件应是公开、非抽象、
+非泛型、可无参实例化的类。最简单的写法是保留一个隐式公开无参构造函数，不要给
+插件类添加必须提供参数的构造函数。
+
+当前示例把通用生命周期放在 `SamplePluginBase : IPlugin` 中，具体插件只需要提供
+元数据：
+
+```csharp
+public sealed class ExamplePlugin : SamplePluginBase
+{
+    public override string Id => "sample.plugin";
+
+    public override string Name => "示例插件";
+
+    public override bool AutoStart => true;
+
+    protected override string Description =>
+        "这是第一个示例插件，界面通过 ViewModel 数据绑定显示。";
+}
+```
+
+新建插件时，可以继续采用这一结构：
+
+1. 复制 `SamplePluginBase` 的生命周期实现。
+2. 将基类改成自己的名称，例如 `MyPluginBase`。
+3. 新建 `MyPlugin : MyPluginBase`。
+4. 只把 `Id`、`Name`、`AutoStart` 和插件说明改成新插件的值。
+5. 如果不需要后台任务，可以删掉后台循环，`StartAsync` 和 `StopAsync` 直接
+   返回 `Task.CompletedTask`。
+
+`Id` 一经发布后不要随显示名称改变。配置覆盖、注册表、状态日志和测试都依赖它。
+
+## 8. 如何实现插件 ViewModel
+
+插件 ViewModel 放在插件项目的 `ViewModels` 目录中。当前示例的
+`SamplePluginViewModel` 使用了以下四个要素：
+
+1. 继承 `ObservableObject`。
+2. 类声明为 `partial`。
+3. 用 `[ObservableProperty]` 声明可变状态。
+4. 用 `[RelayCommand]` 声明界面操作。
+
+完整的状态和命令示例如下，代码直接取自当前的
+`121MES.SamplePlugin/ViewModels/SamplePluginViewModel.cs`：
+
+```csharp
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+
+namespace Mes121.SamplePlugin.ViewModels;
+
+public sealed partial class SamplePluginViewModel : ObservableObject
+{
+    public SamplePluginViewModel(string title, string description)
+    {
+        Title = title;
+        Description = description;
+    }
+
+    public string Title { get; }
+
+    public string Description { get; }
+
+    [ObservableProperty]
+    private string _status = "插件已加载，等待启动。";
+
+    [ObservableProperty]
+    private string _feedback = "点击按钮可验证命令和 MVVM 数据绑定。";
+
+    [RelayCommand]
+    private void PerformSampleAction()
+    {
+        Feedback = $"{Title}的按钮已通过 RelayCommand 调用 ViewModel。";
+    }
+
+    public void MarkRunning()
+    {
+        Status = "后台任务正在运行。";
+    }
+
+    public void UpdateRuntime(TimeSpan elapsed)
+    {
+        Status = $"后台任务正在运行，已运行 {elapsed.TotalSeconds:F0} 秒。";
+    }
+
+    public void MarkStopped()
+    {
+        Status = "插件已停止。";
+    }
+}
+```
+
+注意生成的名称：
+
+- 字段 `_status` 生成属性 `Status`。
+- 字段 `_feedback` 生成属性 `Feedback`。
+- 方法 `PerformSampleAction` 生成命令 `PerformSampleActionCommand`。
+
+字段名不能随意改成不符合工具包规则的名称，否则 XAML 中的绑定会找不到属性或命令。
+如果 ViewModel 中只有只读值，可以直接使用普通 `get` 属性，不必添加
+`[ObservableProperty]`。
+
+## 9. 如何实现插件 View
+
+View 是插件自己的 WPF `UserControl`。当前示例 XAML 的关键部分为：
+
+```xml
+<UserControl x:Class="Mes121.SamplePlugin.Views.SamplePluginView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Background="White">
+    <Grid Margin="36">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <StackPanel>
+            <TextBlock FontSize="28"
+                       FontWeight="SemiBold"
+                       Foreground="#17324D"
+                       Text="{Binding Title}" />
+            <TextBlock Margin="0,8,0,0"
+                       FontSize="14"
+                       Foreground="#7A8DA0"
+                       Text="{Binding Description}" />
+        </StackPanel>
+
+        <Border Grid.Row="1"
+                Margin="0,24,0,0"
+                Padding="28"
+                VerticalAlignment="Top"
+                Background="#F7FAFD"
+                BorderBrush="#DDE5EF"
+                BorderThickness="1"
+                CornerRadius="10">
+            <StackPanel>
+                <TextBlock FontSize="16"
+                           FontWeight="SemiBold"
+                           Foreground="#17324D"
+                           Text="插件运行状态" />
+                <TextBlock Margin="0,10,0,0"
+                           FontSize="14"
+                           Foreground="#52677D"
+                           Text="{Binding Status}"
+                           TextWrapping="Wrap" />
+                <TextBlock Margin="0,6,0,0"
+                           FontSize="13"
+                           Foreground="#7A8DA0"
+                           Text="{Binding Feedback}"
+                           TextWrapping="Wrap" />
+                <Button Margin="0,18,0,0"
+                        Padding="16,8"
+                        HorizontalAlignment="Left"
+                        Command="{Binding PerformSampleActionCommand}"
+                        Content="执行示例操作" />
+            </StackPanel>
+        </Border>
+    </Grid>
+</UserControl>
+```
+
+code-behind 只保留构造和 `InitializeComponent()`：
+
+```csharp
+using System.Windows.Controls;
+
+namespace Mes121.SamplePlugin.Views;
+
+public partial class SamplePluginView : UserControl
+{
+    public SamplePluginView()
+    {
+        InitializeComponent();
+    }
+}
+```
+
+插件实现类负责创建 View 并设置 `DataContext`。当前示例在
+`SamplePluginBase.CreateView()` 中这样做：
+
+```csharp
+public FrameworkElement CreateView()
+{
+    lock (_stateSyncRoot)
+    {
+        if (_view is null)
+        {
+            _viewModel ??= CreateViewModel();
+            _view = new SamplePluginView
+            {
+                DataContext = _viewModel
+            };
+        }
+
+        return _view;
+    }
+}
+```
+
+新建插件时必须同步修改：
+
+- 文件名。
+- XAML 根节点的 `x:Class`。
+- code-behind 的命名空间和类名。
+- `CreateView()` 中创建的 View 类型。
+- View 绑定的属性名和命令名。
+
+如果 `CreateView()` 返回 `null`，宿主会显示统一的“插件未提供可显示界面”提示。
+如果创建界面时抛出异常，宿主会记录日志并显示失败提示，不会中断其他插件。
+
+## 10. 如何启动和停止插件
+
+插件状态由宿主维护：
+
+```text
+Loaded -> Starting -> Running -> Stopping -> Stopped
+                         |
+                         +-> Faulted（启动或停止发生异常）
+```
+
+启动有两个入口：
+
+1. `AutoStart == true` 的插件，在主窗口显示后由宿主自动调用 `StartAsync`。
+2. `AutoStart == false` 的插件保持 `Loaded`，需要宿主代码调用
+   `IPluginService.StartPluginAsync(pluginId)`。
+
+当前主窗口提供“停止插件”操作，会调用 `StopPluginAsync(pluginId)`；当前主界面
+没有单独的手动“启动插件”按钮。因此，需要随应用一起运行的界面插件或后台插件，
+应在 `IPlugin` 中返回 `AutoStart => true`。
+
+宿主内部调用方式如下：
+
+```csharp
+await pluginService.StartPluginAsync("sample.plugin");
+await pluginService.StopPluginAsync("sample.plugin");
+```
+
+插件实现 `StartAsync` 和 `StopAsync` 时必须遵守以下规则：
+
+- 在 `StartAsync` 开头检查 `cancellationToken`。
+- 把该令牌传给后台任务、通信循环或异步等待。
+- `StartAsync` 启动后台工作后应尽快返回，不要一直等待后台循环结束。
+- 重复启动不能创建两套后台任务。
+- 宿主会在调用 `StopAsync` 前取消传给 `StartAsync` 的运行令牌。
+- `StopAsync` 应取消并等待自己启动的后台任务结束。
+- 重复停止应当安全。
+- 不要让插件异常导致宿主或其他插件崩溃；宿主会记录插件启停异常并标记为
+  `Faulted`。
+
+当前 `SamplePluginBase` 使用下面的方式创建与宿主运行令牌关联的后台任务：
+
+```csharp
+_workerCancellation =
+    CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+_viewModel.MarkRunning();
+_workerTask = RunBackgroundTaskAsync(_workerCancellation.Token);
+```
+
+后台循环必须响应取消：
+
+```csharp
+try
+{
+    while (true)
+    {
+        await Task.Delay(StatusUpdateInterval, cancellationToken)
+            .ConfigureAwait(false);
+
+        var viewModel = Volatile.Read(ref _viewModel);
+        viewModel?.UpdateRuntime(elapsed.Elapsed);
+    }
+}
+catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+{
+}
+```
+
+停止时取消任务并等待任务退出：
+
+```csharp
+workerCancellation.Cancel();
+
+try
+{
+    await workerTask.ConfigureAwait(false);
+}
+finally
+{
+    // 清理任务和 CancellationTokenSource，并把界面状态改为已停止。
+}
+```
+
+新建插件时建议保留 `SamplePluginBase` 中现成的生命周期锁、任务保存和资源清理代码，
+只修改类名、日志文字和实际后台工作。不要为了让 `StartAsync` 保持“运行中”而等待
+一个不会结束的循环。
+
+宿主还可以通过配置覆盖 `AutoStart` 默认值。配置键格式为：
+
+```text
+Plugins.AutoStart.<插件 Id>
+```
+
+例如：
+
+```json
+{
+  "Plugins.AutoStart.sample.plugin": "false"
+}
+```
+
+该文件位于程序目录下的 `Config/settings.json`。配置值必须是字符串形式的
+`"true"` 或 `"false"`；无效值会记录错误并使用插件代码中的默认值。
+
+## 11. 如何使用 PluginContext
+
+`IPluginContext` 是宿主提供给插件的少量基础能力，当前包括：
+
+- `LogInfo(string message)`：写入普通日志。
+- `LogError(string message, Exception? exception = null)`：写入错误日志。
+- `GetConfig(string key)`：读取字符串配置，不存在时返回 `null`。
+- `SaveConfig(string key, string value)`：保存字符串配置。
+
+宿主在插件注册前调用 `Initialize(IPluginContext context)`。如果插件需要上下文，
+必须在自己的类中重新实现该方法并保存传给它的对象。当前
+`ContextTestPlugin.Initialize` 的真实写法是：
+
+```csharp
+public void Initialize(IPluginContext context)
+{
+    ArgumentNullException.ThrowIfNull(context);
+
+    context.LogInfo("ContextTestPlugin.Initialize");
+    if (context.GetConfig("PluginContext.Exercise") != "true")
+    {
+        return;
+    }
+
+    context.SaveConfig("PluginContext.TestValue", "available");
+    var value = context.GetConfig("PluginContext.TestValue");
+    context.LogInfo($"ContextTestPlugin.Value={value}");
+}
+```
+
+实际插件通常应把上下文保存到字段，供启停过程使用：
+
+```csharp
+private IPluginContext? _pluginContext;
+
+public void Initialize(IPluginContext context)
+{
+    ArgumentNullException.ThrowIfNull(context);
+    _pluginContext = context;
+}
+```
+
+日志写入程序目录下的 `Logs/yyyy-MM-dd.log`。配置写入程序目录下的
+`Config/settings.json`。
+
+配置是宿主所有插件共用的一组键值，`IPluginContext` 不会自动给键名添加插件前缀。
+因此插件必须自行使用稳定、明确的键名，例如：
+
+```csharp
+var value = _pluginContext?.GetConfig("MyPlugin.DeviceAddress");
+_pluginContext?.SaveConfig("MyPlugin.DeviceAddress", "127.0.0.1");
+```
+
+不要依赖 `Mes121.App` 中的内部实现类型。插件只能使用
+`121MES.Contracts` 暴露的公共接口。
+
+## 12. 如何部署插件
+
+插件项目导入了 `build/PluginDeployment.targets`。执行普通项目构建后，插件包会
+自动复制到宿主输出目录：
+
+```text
+121MES.App/bin/<Configuration>/<TargetFramework>/Plugins/<PluginPackageName>/
+```
+
+例如 Debug 构建的示例插件：
+
+```text
+121MES.App/bin/Debug/net10.0-windows/Plugins/SamplePlugin/
+├─ 121MES.SamplePlugin.dll
+├─ 121MES.SamplePlugin.deps.json
+├─ plugin.json
+└─ CommunityToolkit.Mvvm.dll
+```
+
+Release 构建会部署到对应的 Release 目录。共享部署目标会检查：
+
+- 是否设置了 `PluginPackageName`。
+- 是否生成了 `<项目名>.deps.json`。
+- 项目目录中是否存在 `plugin.json`。
+
+部署时需要注意：
+
+- `Plugins` 根目录下不能直接放 DLL；每个插件必须有自己的直属子目录。
+- 入口 DLL、`deps.json`、`plugin.json` 和插件私有依赖必须位于同一个插件目录。
+- `121MES.Contracts.dll` 不进入插件包，由宿主提供。
+- 不同插件目录不能使用相同的入口程序集名称。
+- 插件 `Id` 必须全局唯一，大小写不同的重复 Id 也会被拒绝。
+- 当前插件加载上下文不可回收；替换插件 DLL 后应退出并重新启动宿主。
+
+手工部署时，也必须保持同样的目录结构。不要只复制入口 DLL，否则依赖文件缺失时
+插件会在加载阶段失败。
+
+完成解决方案构建后，可以从仓库根目录启动宿主：
+
+```powershell
+dotnet run --project .\121MES.App\121MES.App.csproj
+```
+
+如果在 Visual Studio 中启动，将 `121MES.App` 设为启动项目，并构建整个解决方案，
+确保插件项目先完成部署。
+
+## 13. 如何运行测试
+
+测试项目目标框架是 `net10.0-windows`，应在 Windows 上使用 .NET 10 SDK 执行。
+
+在解决方案根目录运行全部测试：
+
+```powershell
+dotnet test .\121MES.Next.sln
+```
+
+先构建再运行已有测试产物：
+
+```powershell
+dotnet build .\121MES.Next.sln
+dotnet test .\121MES.Next.sln --no-build
+```
+
+只运行示例插件测试：
+
+```powershell
+dotnet test .\121MES.Tests\121MES.Tests.csproj --filter "FullyQualifiedName~SamplePluginTests"
+```
+
+只运行插件生命周期测试：
+
+```powershell
+dotnet test .\121MES.Tests\121MES.Tests.csproj --filter "FullyQualifiedName~PluginManagerLifecycleTests"
+```
+
+只运行插件上下文测试：
+
+```powershell
+dotnet test .\121MES.Tests\121MES.Tests.csproj --filter "FullyQualifiedName~PluginContextTests"
+```
+
+新增插件至少应手工验证以下内容：
+
+- 宿主启动后菜单中出现正确的 `Name`。
+- `plugin.json` 指向的 DLL 能正常加载。
+- `CreateView()` 返回正确的 View，且 `DataContext` 是插件 ViewModel。
+- XAML 能显示 ViewModel 数据，按钮命令可以执行。
+- `AutoStart` 符合预期，停止后后台工作能够退出。
+- 日志中能看到插件加载和启停记录，没有缺依赖或重复 Id。
+
+如果要做自动化测试，可以参考现有测试：
+
+- `121MES.Tests/SamplePluginTests.cs`：元数据、View、ViewModel 绑定和启停。
+- `121MES.Tests/PluginManagerLifecycleTests.cs`：插件加载、状态、自动启动和停止。
+- `121MES.Tests/PluginContextTests.cs`：上下文注入、日志和配置。
+- `121MES.Tests/PluginLoadSecurityTests.cs`：入口 DLL、依赖、重复项和异常隔离。
+
+## 新建插件验收清单
+
+- 已复制并重命名 `121MES.SamplePlugin` 的项目、文件和类。
+- 新插件没有引用 `121MES.App`。
+- `121MES.Contracts` 引用设置了 `<Private>false</Private>`。
+- `UseWPF`、`EnableDynamicLoading`、`PluginPackageName` 已设置。
+- `PluginDeployment.targets` 已导入。
+- `plugin.json` 的 `entryAssembly` 是顶层 DLL 文件名。
+- 插件 `Id` 全局唯一且不再随意改变。
+- ViewModel 是 `partial`，属性和命令绑定名称正确。
+- `CreateView()` 返回 View 并设置了 ViewModel 的 `DataContext`。
+- `StartAsync`、后台循环和 `StopAsync` 正确使用取消令牌。
+- 项目构建成功，插件包已出现在 `121MES.App/bin/.../Plugins/...`。
+- `dotnet test .\121MES.Next.sln` 通过。
+
+## 参考代码
+
+- [IPlugin.cs](121MES.Contracts/IPlugin.cs)
+- [IPluginContext.cs](121MES.Contracts/IPluginContext.cs)
+- [IPluginService.cs](121MES.Contracts/IPluginService.cs)
+- [ExamplePlugin.cs](121MES.SamplePlugin/ExamplePlugin.cs)
+- [SamplePluginViewModel.cs](121MES.SamplePlugin/ViewModels/SamplePluginViewModel.cs)
+- [SamplePluginView.xaml](121MES.SamplePlugin/Views/SamplePluginView.xaml)
+- [SamplePluginView.xaml.cs](121MES.SamplePlugin/Views/SamplePluginView.xaml.cs)
+- [121MES.SamplePlugin.csproj](121MES.SamplePlugin/121MES.SamplePlugin.csproj)
+- [SamplePlugin/plugin.json](121MES.SamplePlugin/plugin.json)
+- [PluginDeployment.targets](build/PluginDeployment.targets)
+- [HeadlessTestPlugin.cs](121MES.TestPlugins/HeadlessTestPlugin.cs)
+- [ContextTestPlugin.cs](121MES.TestPlugins/ContextTestPlugin.cs)
+- [PluginManager.cs](121MES.App/Services/Plugins/PluginManager.cs)
+- [PluginLifecycleService.cs](121MES.App/Services/Plugins/PluginLifecycleService.cs)
+- [SamplePluginTests.cs](121MES.Tests/SamplePluginTests.cs)
+- [PluginManagerLifecycleTests.cs](121MES.Tests/PluginManagerLifecycleTests.cs)

@@ -17,6 +17,7 @@ public sealed class PluginManagerLifecycleTests
     private const string StopFailurePluginId = "test.stop-failure";
     private const string StartupCancellationPluginId = "test.startup-cancellation";
     private const string AutoStartRecoveryPluginId = "test.z.auto-start-recovery";
+    private const string HeadlessPluginId = "test.headless";
 
     [Fact]
     public async Task PluginManager_CanBeUsedThroughPluginServiceInterface()
@@ -59,6 +60,43 @@ public sealed class PluginManagerLifecycleTests
             Assert.Equal(
                 PluginStatus.Loaded,
                 pluginService.GetPluginStatus(RunningPluginAId));
+        }
+        finally
+        {
+            await context.Manager.StopAllPluginsAsync();
+            TryDeleteDirectory(context.TestDirectory);
+        }
+    }
+
+    [Fact]
+    public async Task HeadlessPlugin_CanStartAndStopWithoutView()
+    {
+        var context = CreateManager();
+
+        try
+        {
+            context.Manager.LoadPlugins();
+
+            var plugin = Assert.IsAssignableFrom<IPlugin>(
+                context.Manager.GetPluginById(HeadlessPluginId));
+            Assert.Null(plugin.CreateView());
+            Assert.Equal(
+                PluginStatus.Loaded,
+                context.Manager.GetPluginStatus(HeadlessPluginId));
+
+            Assert.True(await context.Manager.StartPluginAsync(HeadlessPluginId));
+            Assert.Equal(
+                PluginStatus.Running,
+                context.Manager.GetPluginStatus(HeadlessPluginId));
+            Assert.True(GetBooleanProperty(plugin, "WorkerRunning"));
+
+            Assert.True(await context.Manager.StopPluginAsync(HeadlessPluginId));
+            Assert.Equal(
+                PluginStatus.Stopped,
+                context.Manager.GetPluginStatus(HeadlessPluginId));
+            Assert.False(GetBooleanProperty(plugin, "WorkerRunning"));
+            Assert.Equal(1, GetIntProperty(plugin, "StartCount"));
+            Assert.Equal(1, GetIntProperty(plugin, "StopCount"));
         }
         finally
         {
@@ -760,6 +798,39 @@ public sealed class PluginManagerLifecycleTests
         }
         finally
         {
+            TryDeleteDirectory(context.TestDirectory);
+        }
+    }
+
+    [Fact]
+    public async Task RemovePlugin_AfterFailedStop_CanRetryAndRemove()
+    {
+        var context = CreateManager();
+
+        try
+        {
+            context.Manager.LoadPlugins();
+
+            var plugin = Assert.IsAssignableFrom<IPlugin>(
+                context.Manager.GetPluginById(StopFailurePluginId));
+            Assert.True(await context.Manager.StartPluginAsync(StopFailurePluginId));
+
+            Assert.False(await context.Manager.RemovePluginAsync(StopFailurePluginId));
+            Assert.Same(
+                plugin,
+                context.Manager.GetPluginById(StopFailurePluginId));
+            Assert.Equal(
+                PluginStatus.Faulted,
+                context.Manager.GetPluginStatus(StopFailurePluginId));
+
+            Assert.True(await context.Manager.RemovePluginAsync(StopFailurePluginId));
+            Assert.Null(context.Manager.GetPluginById(StopFailurePluginId));
+            Assert.Null(context.Manager.GetPluginStatus(StopFailurePluginId));
+            Assert.Equal(2, GetIntProperty(plugin, "StopAttemptCount"));
+        }
+        finally
+        {
+            await context.Manager.StopAllPluginsAsync();
             TryDeleteDirectory(context.TestDirectory);
         }
     }

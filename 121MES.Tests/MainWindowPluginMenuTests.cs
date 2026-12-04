@@ -18,7 +18,7 @@ public sealed class MainWindowPluginMenuTests
 {
     private const string PluginAId = "test.running-a";
     private const string PluginBId = "test.running-b";
-    private const string NoViewPluginId = "test.no-view";
+    private const string HeadlessPluginId = "test.headless";
 
     [Fact]
     public void MainWindow_ShowsSelectedPluginViewAndAllowsRemovedPluginToBeAddedAgain()
@@ -161,7 +161,7 @@ public sealed class MainWindowPluginMenuTests
     }
 
     [Fact]
-    public void PluginWithoutView_AddsFallbackContent()
+    public void PluginWithDefaultCreateView_AddsFallbackContent()
     {
         RunOnStaThread(() =>
         {
@@ -172,7 +172,7 @@ public sealed class MainWindowPluginMenuTests
                 context.Manager.LoadPlugins();
 
                 var plugin = Assert.IsAssignableFrom<IPlugin>(
-                    context.Manager.GetPluginById(NoViewPluginId));
+                    context.Manager.GetPluginById(HeadlessPluginId));
                 IPluginService pluginService = context.Manager;
                 var viewModel = new MainWindowViewModel(pluginService, context.LogService);
                 try
