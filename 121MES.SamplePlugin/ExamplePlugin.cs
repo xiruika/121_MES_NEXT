@@ -18,7 +18,9 @@ public sealed class ExamplePlugin : IPlugin
     /// <inheritdoc />
     public FrameworkElement CreateView()
     {
-        return new SamplePluginView();
+        return new SamplePluginView(
+            Name,
+            "这是第一个示例插件，可在多个插件之间切换并独立停止。");
     }
 
     /// <inheritdoc />

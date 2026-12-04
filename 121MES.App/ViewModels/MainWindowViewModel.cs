@@ -1,51 +1,75 @@
+using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.Input;
 using Mes121.App.Services;
 using Mes121.Contracts;
+using Mes121.Contracts.Configuration;
 using Mes121.Contracts.Logging;
 
 namespace Mes121.App.ViewModels;
 
 /// <summary>
-/// 管理主窗口插件菜单、插件界面和停止操作。
+/// 管理主窗口插件菜单、多个插件界面和停止操作。
 /// </summary>
 public sealed partial class MainWindowViewModel : ObservableObject
 {
+    private const string DisabledPluginIdsConfigKey = "Plugins.DisabledIds";
+
     private readonly PluginManager _pluginManager;
     private readonly ILogService _logService;
-    private readonly Dictionary<IPlugin, object> _pluginContents = [];
+    private readonly IConfigService? _configService;
+    private readonly Dictionary<IPlugin, PluginContentViewItem> _pluginContentLookup = [];
+    private readonly HashSet<string> _disabledPluginIds =
+        new(StringComparer.OrdinalIgnoreCase);
 
     private bool _isRunning = true;
     private string _status = "运行中";
     private IPlugin? _selectedPlugin;
-    private object _selectedPluginContent;
     private PluginStatus? _selectedPluginStatus;
     private string? _selectedPluginError;
     private bool _canStopSelectedPlugin;
     private bool _canRemoveSelectedPluginView;
 
     /// <summary>
-    /// 创建主窗口 ViewModel，并自动生成插件菜单。
+    /// 创建主窗口 ViewModel，并将所有已加载插件界面加入 ContentControl。
     /// </summary>
     /// <param name="pluginManager">提供插件查询、停止和状态信息。</param>
     /// <param name="logService">用于记录插件界面加载失败。</param>
-    public MainWindowViewModel(PluginManager pluginManager, ILogService logService)
+    /// <param name="configService">可选的配置服务，用于保存已移除的插件界面 Id。</param>
+    public MainWindowViewModel(
+        PluginManager pluginManager,
+        ILogService logService,
+        IConfigService? configService = null)
     {
         _pluginManager = pluginManager ?? throw new ArgumentNullException(nameof(pluginManager));
         _logService = logService ?? throw new ArgumentNullException(nameof(logService));
+        _configService = configService;
 
-        PluginItems = pluginManager
-            .GetAllPlugins()
-            .OrderBy(plugin => plugin.Name, StringComparer.CurrentCultureIgnoreCase)
-            .ToArray();
+        LoadDisabledPluginIds();
 
-        _selectedPluginContent = new PluginContentPlaceholder(
-            PluginItems.Count == 0
-                ? "未发现插件，请检查程序目录下的 Plugins 文件夹。"
-                : "请选择插件。");
+        PluginItems = new ObservableCollection<IPlugin>(
+            pluginManager
+                .GetAllPlugins()
+                .OrderBy(plugin => plugin.Name, StringComparer.CurrentCultureIgnoreCase));
 
-        if (PluginItems.Count > 0)
+        foreach (var plugin in PluginItems)
         {
-            SelectedPlugin = PluginItems[0];
+            if (!_disabledPluginIds.Contains(plugin.Id))
+            {
+                AddPluginContent(plugin);
+                continue;
+            }
+
+            if (!_pluginManager.DeactivateLoadedPlugin(plugin.Id))
+            {
+                _logService.Error($"无法停用已移除的插件：{plugin.Name}（{plugin.Id}）");
+            }
+        }
+
+        var firstVisiblePlugin = PluginItems.FirstOrDefault(
+            plugin => !_disabledPluginIds.Contains(plugin.Id));
+        if (firstVisiblePlugin is not null)
+        {
+            SelectedPlugin = firstVisiblePlugin;
         }
     }
 
@@ -57,10 +81,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
     /// <summary>
     /// 获取左侧插件菜单数据。
     /// </summary>
-    public IReadOnlyList<IPlugin> PluginItems { get; }
+    public ObservableCollection<IPlugin> PluginItems { get; }
 
     /// <summary>
-    /// 获取是否存在可用插件。
+    /// 获取 ContentControl 中当前已添加的插件界面。
+    /// </summary>
+    public ObservableCollection<PluginContentViewItem> PluginContents { get; } = [];
+
+    /// <summary>
+    /// 获取是否存在插件菜单项。
     /// </summary>
     public bool HasPlugins => PluginItems.Count > 0;
 
@@ -72,23 +101,27 @@ public sealed partial class MainWindowViewModel : ObservableObject
         get => _selectedPlugin;
         set
         {
+            if (value is not null
+                && _pluginManager.GetPluginStatus(value.Id) is null
+                && !_pluginManager.AddPlugin(value))
+            {
+                _logService.Error($"无法重新添加插件：{value.Name}（{value.Id}）");
+                return;
+            }
+
             if (!SetProperty(ref _selectedPlugin, value))
             {
                 return;
             }
 
-            UpdateSelectedPluginContent();
+            if (value is not null)
+            {
+                AddPluginContent(value);
+                PersistPluginViewEnabled(value.Id);
+            }
+
             RefreshSelectedPluginState();
         }
-    }
-
-    /// <summary>
-    /// 获取右侧 ContentControl 当前显示的内容。
-    /// </summary>
-    public object SelectedPluginContent
-    {
-        get => _selectedPluginContent;
-        private set => SetProperty(ref _selectedPluginContent, value);
     }
 
     /// <summary>
@@ -189,22 +222,30 @@ public sealed partial class MainWindowViewModel : ObservableObject
     }
 
     /// <summary>
-    /// 移除当前插件已缓存的界面引用，不卸载插件 DLL。
+    /// 停止并注销当前插件，从 ContentControl 移除其界面，但保留左侧菜单项。
     /// </summary>
     [RelayCommand]
-    private void RemoveSelectedPluginView()
+    private async Task RemoveSelectedPluginViewAsync()
     {
         var plugin = _selectedPlugin;
-        if (plugin is null
-            || _pluginManager.GetPluginStatus(plugin.Id) != PluginStatus.Stopped)
+        if (plugin is null || !_pluginContentLookup.TryGetValue(plugin, out var contentItem))
         {
             return;
         }
 
-        _pluginContents.Remove(plugin);
-        SelectedPluginContent = new PluginContentPlaceholder(
-            $"插件“{plugin.Name}”的界面已移除；插件 DLL 仍保持加载。");
-        RefreshSelectedPluginState();
+        if (!await _pluginManager.RemovePluginAsync(plugin.Id))
+        {
+            RefreshSelectedPluginState();
+            return;
+        }
+
+        _pluginContentLookup.Remove(plugin);
+        PluginContents.Remove(contentItem);
+        OnPropertyChanged(nameof(HasPluginContents));
+        PersistPluginViewDisabled(plugin.Id);
+
+        // 清空选择后再次点击左侧菜单，可以重新创建并添加该插件界面。
+        SelectedPlugin = null;
     }
 
     /// <summary>
@@ -216,6 +257,98 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _isRunning = !_isRunning;
         Status = _isRunning ? "运行中" : "已停止";
         _logService.Info($"系统状态已切换为：{Status}");
+    }
+
+    /// <summary>
+    /// 获取 ContentControl 中是否存在插件界面。
+    /// </summary>
+    public bool HasPluginContents => PluginContents.Count > 0;
+
+    private void LoadDisabledPluginIds()
+    {
+        if (_configService is null)
+        {
+            return;
+        }
+
+        var rawValue = _configService.GetString(DisabledPluginIdsConfigKey, string.Empty);
+        foreach (var id in rawValue.Split(
+                     [',', ';'],
+                     StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            _disabledPluginIds.Add(id);
+        }
+    }
+
+    private void PersistPluginViewEnabled(string pluginId)
+    {
+        if (_configService is null || !_disabledPluginIds.Remove(pluginId))
+        {
+            return;
+        }
+
+        SaveDisabledPluginIds();
+    }
+
+    private void PersistPluginViewDisabled(string pluginId)
+    {
+        if (_configService is null || !_disabledPluginIds.Add(pluginId))
+        {
+            return;
+        }
+
+        SaveDisabledPluginIds();
+    }
+
+    private void SaveDisabledPluginIds()
+    {
+        var value = string.Join(
+            ',',
+            _disabledPluginIds.OrderBy(id => id, StringComparer.OrdinalIgnoreCase));
+
+        if (!_configService!.SaveString(DisabledPluginIdsConfigKey, value))
+        {
+            _logService.Error("保存已移除插件界面状态失败。");
+        }
+    }
+
+    private void AddPluginContent(IPlugin plugin)
+    {
+        if (_pluginContentLookup.ContainsKey(plugin))
+        {
+            return;
+        }
+
+        object content;
+        try
+        {
+            var view = plugin.CreateView();
+            content = view is null
+                ? new PluginContentPlaceholder(
+                    $"插件“{plugin.Name}”未提供可显示的界面。")
+                : view;
+        }
+        catch (NotSupportedException)
+        {
+            content = new PluginContentPlaceholder(
+                $"插件“{plugin.Name}”未提供可显示的界面。");
+        }
+        catch (NotImplementedException)
+        {
+            content = new PluginContentPlaceholder(
+                $"插件“{plugin.Name}”未提供可显示的界面。");
+        }
+        catch (Exception exception)
+        {
+            _logService.Error($"创建插件“{plugin.Name}”界面失败。", exception);
+            content = new PluginContentPlaceholder(
+                $"插件“{plugin.Name}”界面加载失败，请查看日志。");
+        }
+
+        var contentItem = new PluginContentViewItem(plugin, content);
+        _pluginContentLookup[plugin] = contentItem;
+        PluginContents.Add(contentItem);
+        OnPropertyChanged(nameof(HasPluginContents));
     }
 
     private void RefreshSelectedPluginState()
@@ -236,61 +369,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
             PluginStatus.Loaded or
             PluginStatus.Running or
             PluginStatus.Faulted;
-        CanRemoveSelectedPluginView =
-            status == PluginStatus.Stopped
-            && _pluginContents.ContainsKey(_selectedPlugin);
-    }
-
-    private void UpdateSelectedPluginContent()
-    {
-        if (_selectedPlugin is null)
-        {
-            SelectedPluginContent = new PluginContentPlaceholder("请选择插件。");
-            return;
-        }
-
-        if (_pluginContents.TryGetValue(_selectedPlugin, out var cachedContent))
-        {
-            SelectedPluginContent = cachedContent;
-            return;
-        }
-
-        if (_pluginManager.GetPluginStatus(_selectedPlugin.Id) == PluginStatus.Stopped)
-        {
-            SelectedPluginContent = new PluginContentPlaceholder(
-                $"插件“{_selectedPlugin.Name}”已停止，界面未重新创建。");
-            return;
-        }
-
-        object content;
-        try
-        {
-            var view = _selectedPlugin.CreateView();
-            content = view is null
-                ? new PluginContentPlaceholder(
-                    $"插件“{_selectedPlugin.Name}”未提供可显示的界面。")
-                : view;
-        }
-        catch (NotSupportedException)
-        {
-            content = new PluginContentPlaceholder(
-                $"插件“{_selectedPlugin.Name}”未提供可显示的界面。");
-        }
-        catch (NotImplementedException)
-        {
-            content = new PluginContentPlaceholder(
-                $"插件“{_selectedPlugin.Name}”未提供可显示的界面。");
-        }
-        catch (Exception exception)
-        {
-            _logService.Error(
-                $"创建插件“{_selectedPlugin.Name}”界面失败。",
-                exception);
-            content = new PluginContentPlaceholder(
-                $"插件“{_selectedPlugin.Name}”界面加载失败，请查看日志。");
-        }
-
-        _pluginContents[_selectedPlugin] = content;
-        SelectedPluginContent = content;
+        CanRemoveSelectedPluginView = _pluginContentLookup.ContainsKey(_selectedPlugin);
     }
 }

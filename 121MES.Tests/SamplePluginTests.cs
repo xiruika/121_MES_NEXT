@@ -13,10 +13,20 @@ public sealed class SamplePluginTests
         RunOnStaThread(() =>
         {
             var plugin = new Mes121.SamplePlugin.ExamplePlugin();
+            var pluginB = new Mes121.SamplePlugin.ExamplePluginB();
+            var pluginC = new Mes121.SamplePlugin.ExamplePluginC();
 
             Assert.Equal("sample.plugin", plugin.Id);
             Assert.Equal("示例插件", plugin.Name);
             Assert.IsType<SamplePluginView>(plugin.CreateView());
+
+            Assert.Equal("sample.plugin.b", pluginB.Id);
+            Assert.Equal("示例插件 B", pluginB.Name);
+            Assert.IsType<SamplePluginView>(pluginB.CreateView());
+
+            Assert.Equal("sample.plugin.c", pluginC.Id);
+            Assert.Equal("示例插件 C", pluginC.Name);
+            Assert.IsType<SamplePluginView>(pluginC.CreateView());
         });
     }
 

@@ -7,7 +7,7 @@ using Mes121.Contracts.Logging;
 namespace Mes121.App.Services;
 
 /// <summary>
-/// 管理插件的发现、加载、注册、查询和异步启停。
+/// 管理插件的发现、加载、注册、重新添加、活动移除、查询和异步启停。
 /// </summary>
 /// <remarks>
 /// 每个插件使用独立的非 Collectible <see cref="PluginLoadContext"/>。
@@ -145,6 +145,59 @@ public sealed class PluginManager
                 .Select(registration => registration.Plugin)
                 .ToArray();
         }
+    }
+
+    /// <summary>
+    /// 重新注册一个空闲插件实例，并将状态初始化为 <see cref="PluginStatus.Loaded"/>。
+    /// </summary>
+    /// <param name="plugin">需要重新添加的插件实例。</param>
+    /// <returns>注册成功时返回 <see langword="true"/>；Id 无效或已存在时返回 <see langword="false"/>。</returns>
+    /// <remarks>
+    /// 插件程序集使用非 Collectible 加载上下文，因此这里重新添加的是已经加载的实例，
+    /// 不会再次加载 DLL，也不会自动调用 <see cref="IPlugin.StartAsync"/>。
+    /// </remarks>
+    public bool AddPlugin(IPlugin plugin)
+    {
+        ArgumentNullException.ThrowIfNull(plugin);
+        return RegisterPlugin(plugin);
+    }
+
+    /// <summary>
+    /// 从活动中移除一个尚未启动的插件，不调用插件的停止方法。
+    /// </summary>
+    /// <param name="id">需要停用的插件 Id。</param>
+    /// <returns>插件处于 <see cref="PluginStatus.Loaded"/> 并成功移除时为 <see langword="true"/>。</returns>
+    /// <remarks>
+    /// 此方法用于恢复上次启动时隐藏的插件界面。运行中的插件必须使用
+    /// <see cref="RemovePluginAsync"/>，以确保后台任务先安全停止。
+    /// </remarks>
+    public bool DeactivateLoadedPlugin(string id)
+    {
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            _logService.Error("无法停用插件：Id 不能为空。");
+            return false;
+        }
+
+        PluginRegistration? registration;
+        lock (_syncRoot)
+        {
+            if (!_plugins.TryGetValue(id, out registration))
+            {
+                return false;
+            }
+
+            if (registration.Status != PluginStatus.Loaded)
+            {
+                _logService.Error($"无法停用未处于 Loaded 状态的插件：{id}");
+                return false;
+            }
+
+            _plugins.Remove(id);
+        }
+
+        _logService.Info($"插件已从活动中停用：{registration.Name}（{id}）");
+        return true;
     }
 
     /// <summary>
@@ -309,6 +362,44 @@ public sealed class PluginManager
         var registration = FindPluginRegistration(id, "停止");
         return registration is not null
             && await StopPluginAsync(registration).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// 停止并从活动中移除指定插件，保留左侧插件菜单所需的插件实例。
+    /// </summary>
+    /// <param name="id">需要移除的插件 Id。</param>
+    /// <returns>插件已停止并从活动中移除时为 <see langword="true"/>。</returns>
+    /// <remarks>
+    /// 插件停止失败时不会移除注册，避免仍运行的后台功能失去停止入口。
+    /// 随后可以调用 <see cref="AddPlugin"/> 将同一插件重新注册为 <see cref="PluginStatus.Loaded"/>。
+    /// </remarks>
+    public async Task<bool> RemovePluginAsync(string id)
+    {
+        var registration = FindPluginRegistration(id, "移除");
+        if (registration is null)
+        {
+            return false;
+        }
+
+        if (!await StopPluginAsync(registration).ConfigureAwait(false))
+        {
+            return false;
+        }
+
+        lock (_syncRoot)
+        {
+            if (!_plugins.TryGetValue(id, out var currentRegistration)
+                || !ReferenceEquals(currentRegistration, registration))
+            {
+                _logService.Error($"移除插件“{id}”失败：插件注册已发生变化。");
+                return false;
+            }
+
+            _plugins.Remove(id);
+        }
+
+        _logService.Info($"插件已从活动中移除：{registration.Name}（{id}）");
+        return true;
     }
 
     /// <summary>

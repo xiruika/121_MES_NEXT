@@ -9,11 +9,13 @@
         </Grid.RowDefinitions>
 
         <StackPanel>
-            <TextBlock FontSize="28"
+            <TextBlock x:Name="TitleText"
+                       FontSize="28"
                        FontWeight="SemiBold"
                        Foreground="#17324D"
                        Text="示例插件" />
-            <TextBlock Margin="0,8,0,0"
+            <TextBlock x:Name="DescriptionText"
+                       Margin="0,8,0,0"
                        FontSize="14"
                        Foreground="#7A8DA0"
                        Text="该界面由独立插件程序集通过 IPlugin.CreateView() 创建。" />

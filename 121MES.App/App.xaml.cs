@@ -15,7 +15,8 @@ public partial class App : Application
         base.OnStartup(e);
 
         // 首次启动时创建 Config 目录，配置在读取时从磁盘加载。
-        _configService = new ConfigService(_logService);
+        var configService = new ConfigService(_logService);
+        _configService = configService;
 
         var pluginManager = new PluginManager(_logService);
         pluginManager.LoadPlugins();
@@ -24,7 +25,8 @@ public partial class App : Application
         {
             DataContext = new MainWindowViewModel(
                 pluginManager,
-                _logService)
+                _logService,
+                configService)
         };
 
         MainWindow = mainWindow;

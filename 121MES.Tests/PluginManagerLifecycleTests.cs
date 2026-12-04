@@ -169,6 +169,73 @@ public sealed class PluginManagerLifecycleTests
     }
 
     [Fact]
+    public async Task RemoveAndAddPlugin_RemovesActiveRegistrationAndResetsStatusToLoaded()
+    {
+        var context = CreateManager();
+
+        try
+        {
+            context.Manager.LoadPlugins();
+
+            var plugin = Assert.IsAssignableFrom<IPlugin>(
+                context.Manager.GetPluginById(RunningPluginAId));
+            Assert.True(await context.Manager.StartPluginAsync(RunningPluginAId));
+            Assert.True(GetBooleanProperty(plugin, "WorkerRunning"));
+
+            Assert.True(await context.Manager.RemovePluginAsync(RunningPluginAId));
+            Assert.Null(context.Manager.GetPluginById(RunningPluginAId));
+            Assert.Null(context.Manager.GetPluginStatus(RunningPluginAId));
+            Assert.DoesNotContain(
+                context.Manager.GetAllPlugins(),
+                item => item.Id == RunningPluginAId);
+            Assert.False(GetBooleanProperty(plugin, "WorkerRunning"));
+            Assert.False(await context.Manager.StartPluginAsync(RunningPluginAId));
+
+            Assert.True(context.Manager.AddPlugin(plugin));
+            Assert.Same(plugin, context.Manager.GetPluginById(RunningPluginAId));
+            Assert.Equal(PluginStatus.Loaded, context.Manager.GetPluginStatus(RunningPluginAId));
+            Assert.False(GetBooleanProperty(plugin, "WorkerRunning"));
+            Assert.True(await context.Manager.StartPluginAsync(RunningPluginAId));
+            Assert.Equal(PluginStatus.Running, context.Manager.GetPluginStatus(RunningPluginAId));
+            Assert.True(GetBooleanProperty(plugin, "WorkerRunning"));
+        }
+        finally
+        {
+            await context.Manager.StopAllPluginsAsync();
+            TryDeleteDirectory(context.TestDirectory);
+        }
+    }
+
+    [Fact]
+    public async Task RemovePlugin_WhenStopFails_KeepsRegistration()
+    {
+        var context = CreateManager();
+
+        try
+        {
+            context.Manager.LoadPlugins();
+
+            var plugin = Assert.IsAssignableFrom<IPlugin>(
+                context.Manager.GetPluginById(StopFailurePluginId));
+            Assert.True(await context.Manager.StartPluginAsync(StopFailurePluginId));
+
+            Assert.False(await context.Manager.RemovePluginAsync(StopFailurePluginId));
+            Assert.Same(plugin, context.Manager.GetPluginById(StopFailurePluginId));
+            Assert.Equal(
+                PluginStatus.Faulted,
+                context.Manager.GetPluginStatus(StopFailurePluginId));
+            Assert.Contains(
+                "测试停止失败",
+                context.Manager.GetPluginError(StopFailurePluginId),
+                StringComparison.Ordinal);
+        }
+        finally
+        {
+            TryDeleteDirectory(context.TestDirectory);
+        }
+    }
+
+    [Fact]
     public async Task SlowPlugin_ExposesStartingRunningStoppingAndStoppedStates()
     {
         var context = CreateManager();
