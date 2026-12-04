@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Reflection;
 using Mes121.App.Services;
 using Mes121.App.Services.Plugins;
 using Mes121.Contracts;
@@ -119,9 +120,210 @@ public sealed class AppStartupServiceTests
                 message => message.Contains(
                     "插件自动启动已取消",
                     StringComparison.Ordinal));
+            Assert.DoesNotContain(
+                context.LogService.ErrorMessages,
+                message => message.Contains("超时", StringComparison.Ordinal));
         }
         finally
         {
+            await context.Service.StopAsync();
+            context.Service.Dispose();
+            TryDeleteDirectory(context.TestDirectory);
+        }
+    }
+
+    [Fact]
+    public async Task StopAsync_AfterAutoStartCompletes_StopsAutoStartedPlugin()
+    {
+        var context = CreateContext();
+        context.ConfigService.Values["Plugins.AutoStart.test.start-failure"] = "false";
+        context.ConfigService.Values["Plugins.AutoStart.test.z.auto-start-recovery"] = "false";
+
+        try
+        {
+            context.Service.Start();
+            var pluginService = Assert.IsAssignableFrom<IPluginService>(
+                context.Service.PluginService);
+
+            context.Service.StartAutoStartPlugins();
+            await WaitForStatusAsync(
+                pluginService,
+                "test.running-a",
+                PluginStatus.Running);
+
+            var stopwatch = Stopwatch.StartNew();
+            await context.Service.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            stopwatch.Stop();
+
+            Assert.Equal(
+                PluginStatus.Stopped,
+                pluginService.GetPluginStatus("test.running-a"));
+            Assert.True(
+                stopwatch.Elapsed < TimeSpan.FromSeconds(5),
+                $"退出等待耗时过长：{stopwatch.Elapsed}。");
+            Assert.DoesNotContain(
+                context.LogService.ErrorMessages,
+                message => message.Contains("超时", StringComparison.Ordinal));
+        }
+        finally
+        {
+            await context.Service.StopAsync();
+            context.Service.Dispose();
+            TryDeleteDirectory(context.TestDirectory);
+        }
+    }
+
+    [Fact]
+    public async Task StopAsync_WhenAutoStartAndStopHang_EndsWithinTotalBudgetAndKeepsRealState()
+    {
+        var shutdownTimeout = TimeSpan.FromMilliseconds(300);
+        var context = CreateContext(
+            (logService, configService, pluginDirectory) => new AppStartupService(
+                logService,
+                pluginDirectory,
+                configService,
+                shutdownTimeout: shutdownTimeout));
+        context.ConfigService.Values["Plugins.AutoStart.test.running-a"] = "false";
+        context.ConfigService.Values["Plugins.AutoStart.test.start-failure"] = "false";
+        context.ConfigService.Values["Plugins.AutoStart.test.z.auto-start-recovery"] = "false";
+
+        var unresponsivePlugin =
+            new UnresponsiveAutoStartPlugin("test.shutdown.unresponsive-start");
+        var hangingStopPlugin =
+            new HangingStopPlugin("test.shutdown.hanging-stop");
+
+        try
+        {
+            context.Service.Start();
+            var pluginService = Assert.IsAssignableFrom<IPluginService>(
+                context.Service.PluginService);
+            Assert.True(pluginService.AddPlugin(hangingStopPlugin));
+            Assert.True(pluginService.AddPlugin(unresponsivePlugin));
+            Assert.True(await pluginService.StartPluginAsync(hangingStopPlugin.Id));
+
+            context.Service.StartAutoStartPlugins();
+            await unresponsivePlugin.StartEntered.WaitAsync(TimeSpan.FromSeconds(3));
+            await WaitForStatusAsync(
+                pluginService,
+                unresponsivePlugin.Id,
+                PluginStatus.Starting);
+
+            var firstStopTask = context.Service.StopAsync();
+            var secondStopTask = context.Service.StopAsync();
+            Assert.Same(firstStopTask, secondStopTask);
+
+            var stopwatch = Stopwatch.StartNew();
+            await firstStopTask.WaitAsync(TimeSpan.FromSeconds(3));
+            stopwatch.Stop();
+
+            Assert.True(
+                stopwatch.Elapsed < TimeSpan.FromSeconds(2),
+                $"退出等待超过总预算过多：{stopwatch.Elapsed}。");
+            Assert.Equal(
+                PluginStatus.Starting,
+                pluginService.GetPluginStatus(unresponsivePlugin.Id));
+            Assert.Equal(
+                PluginStatus.Stopping,
+                pluginService.GetPluginStatus(hangingStopPlugin.Id));
+            Assert.Equal(0, unresponsivePlugin.StopCount);
+            Assert.Equal(1, hangingStopPlugin.StopCount);
+
+            Assert.Contains(
+                context.LogService.ErrorMessages,
+                message => message.Contains("退出等待超时", StringComparison.Ordinal)
+                    && message.Contains(
+                        "自动启动任务尚未结束：是",
+                        StringComparison.Ordinal)
+                    && message.Contains(
+                        "插件停止任务尚未结束：是",
+                        StringComparison.Ordinal)
+                    && message.Contains(
+                        "仍处于 Starting 的插件",
+                        StringComparison.Ordinal)
+                    && message.Contains(
+                        "仍处于 Stopping 的插件",
+                        StringComparison.Ordinal)
+                    && message.Contains(
+                        unresponsivePlugin.Id,
+                        StringComparison.Ordinal)
+                    && message.Contains(
+                        hangingStopPlugin.Id,
+                        StringComparison.Ordinal));
+
+            context.Service.Dispose();
+            var autoStartCancellation = GetAutoStartCancellation(context.Service);
+            Assert.Null(Record.Exception(() => autoStartCancellation.Cancel()));
+
+            hangingStopPlugin.ReleaseStop();
+            await WaitForStatusAsync(
+                pluginService,
+                hangingStopPlugin.Id,
+                PluginStatus.Stopped);
+
+            unresponsivePlugin.ReleaseStart();
+            await WaitForStatusAsync(
+                pluginService,
+                unresponsivePlugin.Id,
+                PluginStatus.Stopped);
+            Assert.True(unresponsivePlugin.StopCount >= 1);
+
+            await WaitForCancellationDisposalAsync(autoStartCancellation);
+        }
+        finally
+        {
+            hangingStopPlugin.ReleaseStop();
+            unresponsivePlugin.ReleaseStart();
+            await context.Service.StopAsync();
+            context.Service.Dispose();
+            TryDeleteDirectory(context.TestDirectory);
+        }
+    }
+
+    [Fact]
+    public async Task StopAsync_WhenStopBlocksSynchronously_EndsWaitWithinBudget()
+    {
+        var shutdownTimeout = TimeSpan.FromMilliseconds(300);
+        var context = CreateContext(
+            (logService, configService, pluginDirectory) => new AppStartupService(
+                logService,
+                pluginDirectory,
+                configService,
+                shutdownTimeout: shutdownTimeout));
+        var plugin = new SynchronouslyHangingStopPlugin(
+            "test.shutdown.synchronously-hanging");
+
+        try
+        {
+            context.Service.Start();
+            var pluginService = Assert.IsAssignableFrom<IPluginService>(
+                context.Service.PluginService);
+            Assert.True(pluginService.AddPlugin(plugin));
+            Assert.True(await pluginService.StartPluginAsync(plugin.Id));
+
+            var stopwatch = Stopwatch.StartNew();
+            await context.Service.StopAsync().WaitAsync(TimeSpan.FromSeconds(3));
+            stopwatch.Stop();
+
+            Assert.True(
+                stopwatch.Elapsed < TimeSpan.FromSeconds(2),
+                $"退出等待超过总预算过多：{stopwatch.Elapsed}。");
+            Assert.Equal(
+                PluginStatus.Stopping,
+                pluginService.GetPluginStatus(plugin.Id));
+            Assert.Equal(1, plugin.StopCount);
+            Assert.Contains(
+                context.LogService.ErrorMessages,
+                message => message.Contains("退出等待超时", StringComparison.Ordinal));
+
+            plugin.ReleaseStop();
+            await WaitForStatusAsync(
+                pluginService,
+                plugin.Id,
+                PluginStatus.Stopped);
+        }
+        finally
+        {
+            plugin.ReleaseStop();
             await context.Service.StopAsync();
             context.Service.Dispose();
             TryDeleteDirectory(context.TestDirectory);
@@ -463,6 +665,41 @@ public sealed class AppStartupServiceTests
             $"插件“{pluginId}”未进入预期状态“{expectedStatus}”。");
     }
 
+    private static async Task WaitForCancellationDisposalAsync(
+        CancellationTokenSource autoStartCancellation)
+    {
+        var timeout = DateTime.UtcNow.AddSeconds(5);
+
+        while (DateTime.UtcNow < timeout)
+        {
+            try
+            {
+                autoStartCancellation.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                return;
+            }
+
+            await Task.Delay(10);
+        }
+
+        Assert.Fail("自动启动取消令牌源未在预期时间内释放。");
+    }
+
+    private static CancellationTokenSource GetAutoStartCancellation(
+        AppStartupService service)
+    {
+        var field = typeof(AppStartupService).GetField(
+            "_autoStartCancellation",
+            BindingFlags.Instance | BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException(
+                "无法定位自动启动取消令牌源。");
+
+        return (CancellationTokenSource)(field.GetValue(service)
+            ?? throw new InvalidOperationException("自动启动取消令牌源为空。"));
+    }
+
     private static void TryDeleteDirectory(string directory)
     {
         try
@@ -580,6 +817,44 @@ public sealed class AppStartupServiceTests
         }
     }
 
+    private sealed class UnresponsiveAutoStartPlugin(string id) : IPlugin
+    {
+        private readonly TaskCompletionSource _startEntered =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _startRelease =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        private int _stopCount;
+
+        public string Id { get; } = id;
+
+        public string Name => Id;
+
+        public bool AutoStart => true;
+
+        public Task StartEntered => _startEntered.Task;
+
+        public int StopCount => Volatile.Read(ref _stopCount);
+
+        public Task StartAsync(CancellationToken cancellationToken)
+        {
+            // 故意忽略取消令牌，模拟一直卡在启动过程中的插件。
+            _startEntered.TrySetResult();
+            return _startRelease.Task;
+        }
+
+        public Task StopAsync()
+        {
+            Interlocked.Increment(ref _stopCount);
+            return Task.CompletedTask;
+        }
+
+        public void ReleaseStart()
+        {
+            _startRelease.TrySetResult();
+        }
+    }
+
     private sealed class RecordingStopPlugin(
         string id,
         TimeSpan stopDelay = default) : IPlugin
@@ -635,6 +910,39 @@ public sealed class AppStartupServiceTests
         {
             Interlocked.Increment(ref _stopCount);
             await _stopRelease.Task.ConfigureAwait(false);
+        }
+
+        public void ReleaseStop()
+        {
+            _stopRelease.TrySetResult();
+        }
+    }
+
+    private sealed class SynchronouslyHangingStopPlugin(string id) : IPlugin
+    {
+        private readonly TaskCompletionSource _stopRelease =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _stopCount;
+
+        public string Id { get; } = id;
+
+        public string Name => Id;
+
+        public bool AutoStart => false;
+
+        public int StopCount => Volatile.Read(ref _stopCount);
+
+        public Task StartAsync(CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.CompletedTask;
+        }
+
+        public Task StopAsync()
+        {
+            Interlocked.Increment(ref _stopCount);
+            _stopRelease.Task.GetAwaiter().GetResult();
+            return Task.CompletedTask;
         }
 
         public void ReleaseStop()

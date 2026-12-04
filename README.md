@@ -717,6 +717,10 @@ await pluginService.StopPluginAsync("sample.plugin");
 - 不要让插件异常导致宿主或其他插件崩溃；宿主会记录插件启停异常并标记为
   `Faulted`。
 
+宿主退出时默认使用 10 秒总等待预算，自动启动任务和插件停止任务共用这一预算。
+插件不应在 `StartAsync` 或 `StopAsync` 中无限等待；预算耗尽后宿主会结束退出
+等待，未完成的插件保持真实状态，不会被强制标记为 `Stopped`。
+
 当前 `SamplePluginBase` 使用下面的方式创建与宿主运行令牌关联的后台任务：
 
 ```csharp

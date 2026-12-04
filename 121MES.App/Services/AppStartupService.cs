@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Mes121.App.Services.Plugins;
 using Mes121.App.ViewModels;
 using Mes121.Contracts;
@@ -231,6 +232,8 @@ internal sealed class AppStartupService : IDisposable
     public void Dispose()
     {
         CancellationTokenSource autoStartCancellation;
+        Task autoStartTask;
+        Task? stopTask;
 
         lock (_stateSyncRoot)
         {
@@ -242,6 +245,8 @@ internal sealed class AppStartupService : IDisposable
             _stopRequested = true;
             _startupState = StartupState.Stopped;
             autoStartCancellation = _autoStartCancellation;
+            autoStartTask = _autoStartTask;
+            stopTask = _stopTask;
         }
 
         try
@@ -254,10 +259,24 @@ internal sealed class AppStartupService : IDisposable
                 "释放应用启动服务时取消自动启动任务失败。",
                 exception);
         }
-        finally
+
+        // 超时退出后自动启动任务可能仍在运行。只有确认任务已经结束时
+        // 才能释放它仍在使用的取消令牌源。
+        var completion = stopTask is null
+            ? autoStartTask
+            : Task.WhenAll(autoStartTask, stopTask);
+
+        if (completion.IsCompleted)
         {
             autoStartCancellation.Dispose();
+            return;
         }
+
+        _ = completion.ContinueWith(
+            _ => autoStartCancellation.Dispose(),
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
     }
 
     internal bool IsStarted
@@ -292,6 +311,8 @@ internal sealed class AppStartupService : IDisposable
         await Task.CompletedTask
             .ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
 
+        var stopwatch = Stopwatch.StartNew();
+
         try
         {
             autoStartCancellation.Cancel();
@@ -303,59 +324,137 @@ internal sealed class AppStartupService : IDisposable
                 exception);
         }
 
-        try
-        {
-            await autoStartTask.ConfigureAwait(false);
-        }
-        catch (Exception exception)
-        {
-            _logService.Error("等待插件自动启动结束时失败。", exception);
-        }
+        // 在独立任务中立即启动全部插件的停止流程，避免某个插件在
+        // StopAsync 中同步阻塞时阻止退出协调器进入超时等待。
+        var stopAllTask = pluginManager is null
+            ? null
+            : Task.Run(pluginManager.StopAllPluginsAsync);
 
-        if (pluginManager is null)
-        {
-            return;
-        }
+        var autoStartCompleted = await WaitForTaskAsync(
+                autoStartTask,
+                stopwatch,
+                "自动启动任务")
+            .ConfigureAwait(false);
 
-        await Task.CompletedTask
-            .ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
-
-        var stopAllTask = pluginManager.StopAllPluginsAsync();
-        try
+        var stopAllCompleted = true;
+        if (stopAllTask is not null)
         {
-            await stopAllTask
-                .WaitAsync(_shutdownTimeout)
+            stopAllCompleted = await WaitForTaskAsync(
+                    stopAllTask,
+                    stopwatch,
+                    "插件停止任务")
                 .ConfigureAwait(false);
         }
-        catch (TimeoutException)
+
+        if (!autoStartCompleted || !stopAllCompleted)
         {
-            _logService.Error(
-                $"退出时等待插件停止超时（上限 {_shutdownTimeout.TotalSeconds:0.###} 秒）。"
-                + $"仍未停止的插件：{GetUnfinishedPluginDescription(pluginManager)}。"
-                + "宿主结束退出等待；未完成的停止任务不会被取消，"
-                + "插件状态保持为停止任务当前的实际状态。");
+            LogShutdownTimeout(
+                autoStartCompleted,
+                stopAllCompleted,
+                pluginManager);
         }
-        catch (Exception exception)
+
+        if (!autoStartCompleted)
         {
-            _logService.Error("退出时停止全部插件失败。", exception);
+            ObserveLateTask(autoStartTask, "自动启动任务");
+        }
+
+        if (stopAllTask is not null && !stopAllCompleted)
+        {
+            ObserveLateTask(stopAllTask, "插件停止任务");
         }
     }
 
-    private static string GetUnfinishedPluginDescription(
-        PluginManager pluginManager)
+    private async Task<bool> WaitForTaskAsync(
+        Task task,
+        Stopwatch stopwatch,
+        string description)
     {
-        var unfinishedPlugins = pluginManager
-            .GetAllPluginStatuses()
-            .Where(status => status.Value is PluginStatus.Starting
-                or PluginStatus.Running
-                or PluginStatus.Stopping)
-            .OrderBy(status => status.Key, StringComparer.OrdinalIgnoreCase)
-            .Select(status => $"{status.Key}({status.Value})")
+        var remaining = _shutdownTimeout - stopwatch.Elapsed;
+        if (remaining <= TimeSpan.Zero)
+        {
+            LogTaskFailureIfNeeded(task, description);
+            return task.IsCompleted;
+        }
+
+        try
+        {
+            await task.WaitAsync(remaining).ConfigureAwait(false);
+            return true;
+        }
+        catch (TimeoutException)
+        {
+            return task.IsCompleted;
+        }
+        catch (Exception exception)
+        {
+            _logService.Error($"{description}执行失败。", exception);
+            return true;
+        }
+    }
+
+    private void LogShutdownTimeout(
+        bool autoStartCompleted,
+        bool stopAllCompleted,
+        PluginManager? pluginManager)
+    {
+        var statuses = pluginManager?.GetAllPluginStatuses()
+            ?? new Dictionary<string, PluginStatus>();
+
+        _logService.Error(
+            $"退出等待超时（总预算 {_shutdownTimeout.TotalSeconds:0.###} 秒）。"
+            + $"自动启动任务尚未结束：{(!autoStartCompleted ? "是" : "否")}；"
+            + $"插件停止任务尚未结束：{(!stopAllCompleted ? "是" : "否")}；"
+            + $"仍处于 Starting 的插件："
+            + $"{FormatPluginsByStatus(statuses, PluginStatus.Starting)}；"
+            + $"仍处于 Running 的插件："
+            + $"{FormatPluginsByStatus(statuses, PluginStatus.Running)}；"
+            + $"仍处于 Stopping 的插件："
+            + $"{FormatPluginsByStatus(statuses, PluginStatus.Stopping)}。"
+            + "宿主结束退出等待；未完成的停止任务不会被取消，"
+            + "插件状态保持为停止任务当前的实际状态。");
+    }
+
+    private static string FormatPluginsByStatus(
+        IReadOnlyDictionary<string, PluginStatus> statuses,
+        PluginStatus status)
+    {
+        var pluginIds = statuses
+            .Where(item => item.Value == status)
+            .Select(item => item.Key)
+            .OrderBy(id => id, StringComparer.OrdinalIgnoreCase)
             .ToArray();
 
-        return unfinishedPlugins.Length == 0
+        return pluginIds.Length == 0
             ? "无"
-            : string.Join("、", unfinishedPlugins);
+            : string.Join("、", pluginIds);
+    }
+
+    private void ObserveLateTask(Task task, string description)
+    {
+        _ = task.ContinueWith(
+            completedTask =>
+            {
+                if (completedTask.IsFaulted)
+                {
+                    _logService.Error(
+                        $"{description}在退出等待超时后失败。",
+                        completedTask.Exception!);
+                }
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+    }
+
+    private void LogTaskFailureIfNeeded(Task task, string description)
+    {
+        if (task.IsFaulted)
+        {
+            _logService.Error(
+                $"{description}执行失败。",
+                task.Exception!);
+        }
     }
 
     private async Task RunAutoStartPluginsAsync(
