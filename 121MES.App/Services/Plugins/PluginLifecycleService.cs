@@ -65,8 +65,7 @@ internal sealed class PluginLifecycleService
             catch (Exception exception)
             {
                 failureCount++;
-                registration.SetError(exception);
-                UpdatePluginStatus(registration, PluginStatus.Faulted);
+                RecordAutoStartFailure(registration, exception);
                 _logService.Error(
                     $"读取插件“{registration.Id}”的 AutoStart 设置失败，"
                     + "已跳过自动启动。",
@@ -110,8 +109,7 @@ internal sealed class PluginLifecycleService
             catch (Exception exception)
             {
                 failureCount++;
-                registration.SetError(exception);
-                UpdatePluginStatus(registration, PluginStatus.Faulted);
+                RecordAutoStartFailure(registration, exception);
                 _logService.Error(
                     $"插件自动启动时发生未处理异常："
                     + $"{registration.Name}（{registration.Id}）",
@@ -123,6 +121,28 @@ internal sealed class PluginLifecycleService
         _logService.Info(
             $"插件自动启动完成：候选 {candidateCount} 个，"
             + $"成功 {successCount} 个，失败 {failureCount} 个{cancellationText}。");
+    }
+
+    /// <summary>
+    /// 记录自动启动失败。插件处于活动状态（正在启动、运行或停止）时
+    /// 只记录日志，不覆盖其状态和错误信息，避免运行中的插件被误标记为失败。
+    /// </summary>
+    private void RecordAutoStartFailure(
+        PluginRegistration registration,
+        Exception exception)
+    {
+        if (registration.Status is PluginStatus.Starting
+            or PluginStatus.Running
+            or PluginStatus.Stopping)
+        {
+            _logService.Info(
+                $"插件“{registration.Id}”处于活动状态（{registration.Status}），"
+                + "自动启动失败只记录日志，不改变插件状态。");
+            return;
+        }
+
+        registration.SetError(exception);
+        UpdatePluginStatus(registration, PluginStatus.Faulted);
     }
 
     /// <summary>

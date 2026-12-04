@@ -1,13 +1,16 @@
 using System.IO;
 using System.Reflection;
 using System.Runtime.Loader;
+using Mes121.App.Services;
 using Mes121.App.Services.Plugins;
 using Mes121.Contracts;
+using Mes121.Contracts.Configuration;
 using Mes121.Contracts.Logging;
 using Xunit;
 
 namespace Mes121.Tests;
 
+[Collection("Plugin assembly load tests")]
 public sealed class PluginLoadSecurityTests
 {
     [Fact]
@@ -246,6 +249,129 @@ public sealed class PluginLoadSecurityTests
     }
 
     [Fact]
+    public void BrokenEntryAssembly_DoesNotPreventOtherPackagesFromLoading()
+    {
+        var root = CreatePluginRoot();
+        var brokenPackageDirectory = Path.Combine(root, "A-BrokenEntry");
+        Directory.CreateDirectory(brokenPackageDirectory);
+        File.WriteAllText(
+            Path.Combine(brokenPackageDirectory, "plugin.json"),
+            """
+            {
+              "entryAssembly": "BrokenEntry.dll"
+            }
+            """);
+        File.WriteAllBytes(
+            Path.Combine(brokenPackageDirectory, "BrokenEntry.dll"),
+            System.Text.Encoding.UTF8.GetBytes("这不是有效的程序集内容。"));
+        AddPluginPackage(root, "B-Good", "121MES.TestPlugins.dll");
+        var log = new TestLogService();
+        var manager = new PluginManager(log, root);
+
+        try
+        {
+            manager.LoadPlugins();
+
+            Assert.NotNull(manager.GetPluginById("test.running-a"));
+            Assert.Contains(
+                log.ErrorMessages,
+                error => error.Contains("A-BrokenEntry", StringComparison.Ordinal)
+                    && error.Contains("BrokenEntry.dll", StringComparison.Ordinal));
+        }
+        finally
+        {
+            TryDeleteDirectory(root);
+        }
+    }
+
+    [Fact]
+    public void MissingDependency_DoesNotPreventOtherPackagesFromLoading()
+    {
+        var root = CreatePluginRoot();
+        var missingDependencyDirectory = Path.Combine(root, "A-MissingDependency");
+        Directory.CreateDirectory(missingDependencyDirectory);
+
+        var sampleAssemblyPath = Path.Combine(
+            AppContext.BaseDirectory,
+            "121MES.SamplePlugin.dll");
+        File.Copy(
+            sampleAssemblyPath,
+            Path.Combine(missingDependencyDirectory, "121MES.SamplePlugin.dll"));
+        var sampleDepsPath = Path.ChangeExtension(sampleAssemblyPath, ".deps.json");
+        if (File.Exists(sampleDepsPath))
+        {
+            File.Copy(
+                sampleDepsPath,
+                Path.Combine(
+                    missingDependencyDirectory,
+                    "121MES.SamplePlugin.deps.json"));
+        }
+
+        File.WriteAllText(
+            Path.Combine(missingDependencyDirectory, "plugin.json"),
+            """
+            {
+              "entryAssembly": "121MES.SamplePlugin.dll"
+            }
+            """);
+
+        AddPluginPackage(root, "B-Good", "121MES.TestPlugins.dll");
+        var log = new TestLogService();
+        var manager = new PluginManager(log, root);
+
+        try
+        {
+            manager.LoadPlugins();
+
+            Assert.NotNull(manager.GetPluginById("test.running-a"));
+            Assert.Null(manager.GetPluginById("sample.plugin"));
+            Assert.Contains(
+                log.ErrorMessages,
+                error => error.Contains(
+                        "A-MissingDependency",
+                        StringComparison.Ordinal)
+                    && error.Contains(
+                        "CommunityToolkit.Mvvm",
+                        StringComparison.Ordinal));
+        }
+        finally
+        {
+            TryDeleteDirectory(root);
+        }
+    }
+
+    [Fact]
+    public void InitializationFailure_RejectsOnlyFailingPlugin()
+    {
+        var root = CreatePluginRoot();
+        AddPluginPackage(root, "TestPlugins", "121MES.TestPlugins.dll");
+        var log = new TestLogService();
+        var pluginContext = new PluginContext(log, new TestConfigService());
+        var manager = new PluginManager(log, root, pluginContext);
+
+        try
+        {
+            manager.LoadPlugins();
+
+            Assert.Null(manager.GetPluginById("test.initialization-failure"));
+            Assert.NotNull(manager.GetPluginById("test.running-a"));
+            Assert.NotNull(manager.GetPluginById("test.context-injection"));
+            Assert.Contains(
+                log.ErrorMessages,
+                error => error.Contains(
+                        "创建或初始化插件",
+                        StringComparison.Ordinal)
+                    && error.Contains(
+                        "测试初始化失败",
+                        StringComparison.Ordinal));
+        }
+        finally
+        {
+            TryDeleteDirectory(root);
+        }
+    }
+
+    [Fact]
     public void SamePluginInstance_CannotBeRegisteredTwice()
     {
         var root = CreatePluginRoot();
@@ -392,6 +518,25 @@ public sealed class PluginLoadSecurityTests
         public void Error(string message, Exception exception)
         {
             Error($"{message} {exception.Message}");
+        }
+    }
+
+    private sealed class TestConfigService : IConfigService
+    {
+        private readonly Dictionary<string, string> _values =
+            new(StringComparer.Ordinal);
+
+        public string GetString(string key, string defaultValue)
+        {
+            return _values.TryGetValue(key, out var value)
+                ? value
+                : defaultValue;
+        }
+
+        public bool SaveString(string key, string value)
+        {
+            _values[key] = value;
+            return true;
         }
     }
 }

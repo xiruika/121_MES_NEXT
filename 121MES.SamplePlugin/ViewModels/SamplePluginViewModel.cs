@@ -1,3 +1,4 @@
+using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
@@ -8,15 +9,25 @@ namespace Mes121.SamplePlugin.ViewModels;
 /// </summary>
 public sealed partial class SamplePluginViewModel : ObservableObject
 {
+    private readonly Dispatcher _dispatcher;
+    private int _isRunning;
+    private long _stateVersion;
+
     /// <summary>
     /// 创建示例插件 ViewModel。
     /// </summary>
     /// <param name="title">界面标题。</param>
     /// <param name="description">界面说明。</param>
-    public SamplePluginViewModel(string title, string description)
+    /// <param name="dispatcher">界面所属的 WPF Dispatcher。</param>
+    public SamplePluginViewModel(
+        string title,
+        string description,
+        Dispatcher dispatcher)
     {
         Title = title;
         Description = description;
+        _dispatcher = dispatcher
+            ?? throw new ArgumentNullException(nameof(dispatcher));
     }
 
     /// <summary>
@@ -55,7 +66,12 @@ public sealed partial class SamplePluginViewModel : ObservableObject
     /// </summary>
     public void MarkRunning()
     {
-        Status = "后台任务正在运行。";
+        var stateVersion = Interlocked.Increment(ref _stateVersion);
+        Interlocked.Exchange(ref _isRunning, 1);
+        QueueStatusUpdate(
+            "后台任务正在运行。",
+            stateVersion,
+            requireRunningState: true);
     }
 
     /// <summary>
@@ -64,7 +80,15 @@ public sealed partial class SamplePluginViewModel : ObservableObject
     /// <param name="elapsed">已运行时长。</param>
     public void UpdateRuntime(TimeSpan elapsed)
     {
-        Status = $"后台任务正在运行，已运行 {elapsed.TotalSeconds:F0} 秒。";
+        if (Volatile.Read(ref _isRunning) == 0)
+        {
+            return;
+        }
+
+        QueueStatusUpdate(
+            $"后台任务正在运行，已运行 {elapsed.TotalSeconds:F0} 秒。",
+            Volatile.Read(ref _stateVersion),
+            requireRunningState: true);
     }
 
     /// <summary>
@@ -72,6 +96,62 @@ public sealed partial class SamplePluginViewModel : ObservableObject
     /// </summary>
     public void MarkStopped()
     {
-        Status = "插件已停止。";
+        var stateVersion = Interlocked.Increment(ref _stateVersion);
+        Interlocked.Exchange(ref _isRunning, 0);
+        QueueStatusUpdate(
+            "插件已停止。",
+            stateVersion,
+            requireRunningState: false);
+    }
+
+    private void QueueStatusUpdate(
+        string status,
+        long stateVersion,
+        bool requireRunningState)
+    {
+        if (_dispatcher.HasShutdownStarted || _dispatcher.HasShutdownFinished)
+        {
+            return;
+        }
+
+        if (_dispatcher.CheckAccess())
+        {
+            ApplyStatus(status, stateVersion, requireRunningState);
+            return;
+        }
+
+        try
+        {
+            _dispatcher.BeginInvoke(
+                DispatcherPriority.DataBind,
+                new Action(
+                    () => ApplyStatus(
+                        status,
+                        stateVersion,
+                        requireRunningState)));
+        }
+        catch (InvalidOperationException)
+        {
+            // 应用正在关闭时 Dispatcher 可能拒绝新的回调。
+        }
+    }
+
+    private void ApplyStatus(
+        string status,
+        long stateVersion,
+        bool requireRunningState)
+    {
+        if (stateVersion != Volatile.Read(ref _stateVersion))
+        {
+            return;
+        }
+
+        if (requireRunningState
+            && Volatile.Read(ref _isRunning) == 0)
+        {
+            return;
+        }
+
+        Status = status;
     }
 }

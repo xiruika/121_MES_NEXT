@@ -11,18 +11,25 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
-        base.OnStartup(e);
-
-        _startupService = new AppStartupService(_logService);
-        _startupService.Start();
-        var mainWindow = new MainWindow
+        try
         {
-            DataContext = _startupService.CreateMainWindowViewModel()
-        };
+            base.OnStartup(e);
 
-        MainWindow = mainWindow;
-        mainWindow.Show();
-        _startupService.StartAutoStartPlugins();
+            _startupService = new AppStartupService(_logService);
+            _startupService.Start();
+            var mainWindow = new MainWindow
+            {
+                DataContext = _startupService.CreateMainWindowViewModel()
+            };
+
+            MainWindow = mainWindow;
+            mainWindow.Show();
+            _startupService.StartAutoStartPlugins();
+        }
+        catch (Exception exception)
+        {
+            HandleStartupFailure(exception);
+        }
     }
 
     protected override void OnExit(ExitEventArgs e)
@@ -31,7 +38,9 @@ public partial class App : Application
         {
             if (_startupService is not null)
             {
-                Task.Run(_startupService.StopAsync).GetAwaiter().GetResult();
+                // OnExit is synchronous; StopAsync moves plugin teardown off the
+                // UI context before this call waits for it to complete.
+                _startupService.StopAsync().GetAwaiter().GetResult();
             }
         }
         catch (Exception exception)
@@ -40,9 +49,73 @@ public partial class App : Application
         }
         finally
         {
-            _startupService?.Dispose();
-            _logService.Dispose();
-            base.OnExit(e);
+            try
+            {
+                _startupService?.Dispose();
+            }
+            catch (Exception exception)
+            {
+                _logService.Error("释放应用启动服务时发生异常。", exception);
+            }
+
+            try
+            {
+                base.OnExit(e);
+            }
+            catch (Exception exception)
+            {
+                _logService.Error("执行应用退出基类逻辑时发生异常。", exception);
+            }
+            finally
+            {
+                _logService.Dispose();
+            }
+        }
+    }
+
+    private void HandleStartupFailure(Exception exception)
+    {
+        _logService.Error("应用程序启动失败，准备关闭。", exception);
+
+        try
+        {
+            _startupService?
+                .StopAsync()
+                .GetAwaiter()
+                .GetResult();
+        }
+        catch (Exception cleanupException)
+        {
+            _logService.Error(
+                "应用程序启动失败后清理已启动资源时发生异常。",
+                cleanupException);
+        }
+        finally
+        {
+            try
+            {
+                _startupService?.Dispose();
+            }
+            catch (Exception disposeException)
+            {
+                _logService.Error(
+                    "应用程序启动失败后释放启动服务时发生异常。",
+                    disposeException);
+            }
+
+            _startupService = null;
+
+            try
+            {
+                Shutdown(-1);
+            }
+            catch (Exception shutdownException)
+            {
+                _logService.Error(
+                    "应用程序启动失败后关闭应用时发生异常。",
+                    shutdownException);
+                _logService.Dispose();
+            }
         }
     }
 }

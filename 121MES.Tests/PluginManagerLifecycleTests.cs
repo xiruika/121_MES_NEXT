@@ -15,6 +15,7 @@ public sealed class PluginManagerLifecycleTests
     private const string SlowPluginId = "test.slow";
     private const string StartFailurePluginId = "test.start-failure";
     private const string StopFailurePluginId = "test.stop-failure";
+    private const string LateStartFailurePluginId = "test.late-start-failure";
     private const string StartupCancellationPluginId = "test.startup-cancellation";
     private const string AutoStartRecoveryPluginId = "test.z.auto-start-recovery";
     private const string HeadlessPluginId = "test.headless";
@@ -689,6 +690,179 @@ public sealed class PluginManagerLifecycleTests
     }
 
     [Fact]
+    public async Task StopPlugin_OnNeverStartedPlugin_MarksStoppedWithoutInvokingPluginStop()
+    {
+        var context = CreateManager();
+
+        try
+        {
+            context.Manager.LoadPlugins();
+            var plugin = Assert.IsAssignableFrom<IPlugin>(
+                context.Manager.GetPluginById(RunningPluginBId));
+
+            Assert.Equal(
+                PluginStatus.Loaded,
+                context.Manager.GetPluginStatus(RunningPluginBId));
+            Assert.True(await context.Manager.StopPluginAsync(RunningPluginBId));
+
+            Assert.Equal(
+                PluginStatus.Stopped,
+                context.Manager.GetPluginStatus(RunningPluginBId));
+            Assert.Equal(0, GetIntProperty(plugin, "StopCount"));
+            Assert.Null(context.Manager.GetPluginError(RunningPluginBId));
+
+            // 停止从未启动的插件后仍可正常启动。
+            Assert.True(await context.Manager.StartPluginAsync(RunningPluginBId));
+            Assert.Equal(
+                PluginStatus.Running,
+                context.Manager.GetPluginStatus(RunningPluginBId));
+            Assert.True(GetBooleanProperty(plugin, "WorkerRunning"));
+        }
+        finally
+        {
+            await context.Manager.StopAllPluginsAsync();
+            TryDeleteDirectory(context.TestDirectory);
+        }
+    }
+
+    [Fact]
+    public async Task StartPlugin_WhenPreviousRunResourcesNotCleaned_CleansUpBeforeNewRun()
+    {
+        var context = CreateManager();
+
+        try
+        {
+            context.Manager.LoadPlugins();
+            var plugin = Assert.IsAssignableFrom<IPlugin>(
+                context.Manager.GetPluginById(StopFailurePluginId));
+
+            Assert.True(await context.Manager.StartPluginAsync(StopFailurePluginId));
+            var firstRunToken = GetRunToken(plugin);
+            var firstGeneration = GetIntProperty(plugin, "RunGeneration");
+
+            // 第一次停止失败，运行资源被保留。
+            Assert.False(await context.Manager.StopPluginAsync(StopFailurePluginId));
+            Assert.Equal(
+                PluginStatus.Faulted,
+                context.Manager.GetPluginStatus(StopFailurePluginId));
+            Assert.NotNull(
+                GetRetainedRunCancellation(context.Manager, StopFailurePluginId));
+
+            // 上一次运行资源未清理时再次启动：先完成清理，再开始新的运行。
+            Assert.True(await context.Manager.StartPluginAsync(StopFailurePluginId));
+
+            Assert.Equal(
+                PluginStatus.Running,
+                context.Manager.GetPluginStatus(StopFailurePluginId));
+            Assert.Equal(2, GetIntProperty(plugin, "StopAttemptCount"));
+            Assert.True(GetBooleanProperty(plugin, "WorkerRunning"));
+            var secondRunToken = GetRunToken(plugin);
+            Assert.NotEqual(firstRunToken, secondRunToken);
+            Assert.True(firstRunToken.IsCancellationRequested);
+            Assert.False(secondRunToken.IsCancellationRequested);
+            Assert.True(GetIntProperty(plugin, "RunGeneration") > firstGeneration);
+            Assert.Null(context.Manager.GetPluginError(StopFailurePluginId));
+            Assert.Contains(
+                context.LogService.InfoMessages,
+                message => message.Contains(
+                    "遗留运行资源尚未清理",
+                    StringComparison.Ordinal));
+        }
+        finally
+        {
+            await context.Manager.StopAllPluginsAsync();
+            TryDeleteDirectory(context.TestDirectory);
+        }
+    }
+
+    [Fact]
+    public async Task StartFailure_AfterWorkerCreated_CleansUpWorkerAndRunResources()
+    {
+        var context = CreateManager();
+
+        try
+        {
+            context.Manager.LoadPlugins();
+            var plugin = Assert.IsAssignableFrom<IPlugin>(
+                context.Manager.GetPluginById(LateStartFailurePluginId));
+
+            Assert.False(
+                await context.Manager.StartPluginAsync(LateStartFailurePluginId));
+
+            Assert.Equal(
+                PluginStatus.Faulted,
+                context.Manager.GetPluginStatus(LateStartFailurePluginId));
+            Assert.Contains(
+                "测试启动后期失败",
+                context.Manager.GetPluginError(LateStartFailurePluginId),
+                StringComparison.Ordinal);
+            Assert.Equal(1, GetIntProperty(plugin, "StartCount"));
+            Assert.True(GetIntProperty(plugin, "StopCount") >= 1);
+            Assert.False(GetBooleanProperty(plugin, "WorkerRunning"));
+            Assert.Null(
+                GetRetainedRunCancellation(
+                    context.Manager,
+                    LateStartFailurePluginId));
+
+            // 再次启动仍然失败，状态保持一致，不残留运行资源。
+            Assert.False(
+                await context.Manager.StartPluginAsync(LateStartFailurePluginId));
+            Assert.Equal(
+                PluginStatus.Faulted,
+                context.Manager.GetPluginStatus(LateStartFailurePluginId));
+            Assert.Equal(2, GetIntProperty(plugin, "StartCount"));
+            Assert.Null(
+                GetRetainedRunCancellation(
+                    context.Manager,
+                    LateStartFailurePluginId));
+        }
+        finally
+        {
+            await context.Manager.StopAllPluginsAsync();
+            TryDeleteDirectory(context.TestDirectory);
+        }
+    }
+
+    [Fact]
+    public async Task AutoStart_ConfigReadFailureOnRunningPlugin_KeepsRunningAndContinuesOthers()
+    {
+        var configService = new ThrowingConfigService();
+        configService.ThrowingKeys.Add("Plugins.AutoStart.test.running-a");
+        var context = CreateManager(configService);
+
+        try
+        {
+            context.Manager.LoadPlugins();
+            var pluginA = Assert.IsAssignableFrom<IPlugin>(
+                context.Manager.GetPluginById(RunningPluginAId));
+
+            // 先手动启动，使插件处于运行状态。
+            Assert.True(await context.Manager.StartPluginAsync(RunningPluginAId));
+
+            await context.Manager.StartAutoStartPluginsAsync();
+
+            // 配置读取失败不影响已运行插件的状态，其他插件继续自动启动。
+            Assert.Equal(
+                PluginStatus.Running,
+                context.Manager.GetPluginStatus(RunningPluginAId));
+            Assert.True(GetBooleanProperty(pluginA, "WorkerRunning"));
+            Assert.Equal(
+                PluginStatus.Running,
+                context.Manager.GetPluginStatus(AutoStartRecoveryPluginId));
+            Assert.Contains(
+                context.LogService.Errors,
+                error => error.Contains(
+                    "读取插件“test.running-a”的 AutoStart 设置失败",
+                    StringComparison.Ordinal));
+        }
+        finally
+        {
+            await context.Manager.StopAllPluginsAsync();
+            TryDeleteDirectory(context.TestDirectory);
+        }
+    }
+
+    [Fact]
     public async Task StartupCancellation_EndsOperationAndCleansUpWorker()
     {
         var context = CreateManager();
@@ -1001,6 +1175,7 @@ public sealed class PluginManagerLifecycleTests
     {
         private readonly object _syncRoot = new();
         private readonly List<string> _errors = [];
+        private readonly List<string> _infoMessages = [];
 
         public IReadOnlyList<string> Errors
         {
@@ -1013,8 +1188,23 @@ public sealed class PluginManagerLifecycleTests
             }
         }
 
+        public IReadOnlyList<string> InfoMessages
+        {
+            get
+            {
+                lock (_syncRoot)
+                {
+                    return _infoMessages.ToArray();
+                }
+            }
+        }
+
         public void Info(string message)
         {
+            lock (_syncRoot)
+            {
+                _infoMessages.Add(message);
+            }
         }
 
         public void Error(string message)
@@ -1052,6 +1242,29 @@ public sealed class PluginManagerLifecycleTests
         {
             Values[key] = value;
             return true;
+        }
+    }
+
+    private sealed class ThrowingConfigService : IConfigService
+    {
+        private readonly TestConfigService _inner = new();
+
+        public HashSet<string> ThrowingKeys { get; } =
+            new(StringComparer.Ordinal);
+
+        public string GetString(string key, string defaultValue)
+        {
+            if (ThrowingKeys.Contains(key))
+            {
+                throw new InvalidOperationException($"测试配置读取失败：{key}");
+            }
+
+            return _inner.GetString(key, defaultValue);
+        }
+
+        public bool SaveString(string key, string value)
+        {
+            return _inner.SaveString(key, value);
         }
     }
 }

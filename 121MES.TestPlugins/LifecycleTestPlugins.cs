@@ -396,3 +396,124 @@ public sealed class NoViewPlugin : TestPluginBase
         return null!;
     }
 }
+
+/// <summary>
+/// 启动过程中先创建后台任务、随后同步抛出异常的插件，
+/// 用于验证启动失败后宿主会取消运行令牌并清理已创建的资源。
+/// </summary>
+public sealed class LateStartFailurePlugin : IPlugin
+{
+    private readonly object _syncRoot = new();
+
+    private CancellationTokenSource? _workerCancellation;
+    private Task? _workerTask;
+    private int _startCount;
+    private int _stopCount;
+    private int _workerRunning;
+
+    public string Id => "test.late-start-failure";
+
+    public string Name => "启动后期失败测试插件";
+
+    public bool AutoStart => false;
+
+    public int StartCount => Volatile.Read(ref _startCount);
+
+    public int StopCount => Volatile.Read(ref _stopCount);
+
+    public bool WorkerRunning => Volatile.Read(ref _workerRunning) == 1;
+
+    public FrameworkElement CreateView()
+    {
+        return new Border
+        {
+            Child = new TextBlock
+            {
+                Text = Name
+            }
+        };
+    }
+
+    public Task StartAsync(CancellationToken cancellationToken)
+    {
+        Interlocked.Increment(ref _startCount);
+
+        var linkedCancellation =
+            CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+
+        lock (_syncRoot)
+        {
+            _workerCancellation = linkedCancellation;
+            _workerTask = RunWorkerAsync(linkedCancellation.Token);
+            Volatile.Write(ref _workerRunning, 1);
+        }
+
+        throw new InvalidOperationException("测试启动后期失败。");
+    }
+
+    public async Task StopAsync()
+    {
+        Interlocked.Increment(ref _stopCount);
+
+        CancellationTokenSource? cancellation;
+        Task? workerTask;
+
+        lock (_syncRoot)
+        {
+            cancellation = _workerCancellation;
+            workerTask = _workerTask;
+            _workerCancellation = null;
+            _workerTask = null;
+        }
+
+        if (cancellation is null || workerTask is null)
+        {
+            return;
+        }
+
+        cancellation.Cancel();
+
+        try
+        {
+            await workerTask.ConfigureAwait(false);
+        }
+        finally
+        {
+            cancellation.Dispose();
+        }
+    }
+
+    private async Task RunWorkerAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            Volatile.Write(ref _workerRunning, 0);
+        }
+    }
+}
+
+/// <summary>
+/// 初始化阶段抛出异常的插件，用于验证加载异常隔离，
+/// 即单个插件初始化失败不影响同一入口中的其他插件。
+/// </summary>
+public sealed class InitializationFailurePlugin : TestPluginBase, IPlugin
+{
+    public override string Id => "test.initialization-failure";
+
+    public override string Name => "初始化失败测试插件";
+
+    /// <inheritdoc />
+    public void Initialize(IPluginContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        throw new InvalidOperationException("测试初始化失败。");
+    }
+}

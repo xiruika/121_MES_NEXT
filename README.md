@@ -96,16 +96,26 @@
 - XAML 只通过 `{Binding ...}` 读取 ViewModel 的属性和命令。
 - 插件实现类负责创建 View 和 ViewModel，并把 ViewModel 设置为 View 的 `DataContext`。
 - 一个插件的 View 和 ViewModel 放在该插件自己的项目中，不放进宿主。
+- ViewModel 需要使用所属 View 的 `Dispatcher` 更新绑定属性。
+- 后台任务通过 `async/await` 和 `CancellationToken` 运行，不使用 `Thread.Sleep`。
+- 后台任务不得使用 `async void` 执行长期业务循环。
 
 当前示例 ViewModel 中的声明方式如下：
 
 ```csharp
 public sealed partial class SamplePluginViewModel : ObservableObject
 {
-    public SamplePluginViewModel(string title, string description)
+    private readonly Dispatcher _dispatcher;
+
+    public SamplePluginViewModel(
+        string title,
+        string description,
+        Dispatcher dispatcher)
     {
         Title = title;
         Description = description;
+        _dispatcher = dispatcher
+            ?? throw new ArgumentNullException(nameof(dispatcher));
     }
 
     public string Title { get; }
@@ -135,8 +145,27 @@ public sealed partial class SamplePluginViewModel : ObservableObject
 绑定完成后，不要继续在 View 的 code-behind 中写业务逻辑，也不要在 View 中直接
 访问插件生命周期对象或宿主内部服务。
 
-后台线程更新与 WPF 控件绑定的属性时，应切回 UI 线程。简单界面插件通常只在
-`RelayCommand` 中更新状态，不需要自己管理线程。
+后台线程更新与 WPF 控件绑定的属性时，必须切回 UI 线程。示例 ViewModel 在后台
+线程调用 `Dispatcher.BeginInvoke`，在 UI 线程则直接更新属性：
+
+```csharp
+if (_dispatcher.CheckAccess())
+{
+    ApplyStatus(status, stateVersion, requireRunningState);
+    return;
+}
+
+_dispatcher.BeginInvoke(
+    DispatcherPriority.DataBind,
+    new Action(
+        () => ApplyStatus(
+            status,
+            stateVersion,
+            requireRunningState)));
+```
+
+插件停止时会立即清除 ViewModel 的运行标记，因此已经排队但尚未执行的运行状态
+更新也会被丢弃，不会在“插件已停止”之后重新写成“正在运行”。
 
 ## 4. 插件目录结构
 
@@ -370,6 +399,7 @@ public sealed class ExamplePlugin : SamplePluginBase
 `121MES.SamplePlugin/ViewModels/SamplePluginViewModel.cs`：
 
 ```csharp
+using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
@@ -377,10 +407,19 @@ namespace Mes121.SamplePlugin.ViewModels;
 
 public sealed partial class SamplePluginViewModel : ObservableObject
 {
-    public SamplePluginViewModel(string title, string description)
+    private readonly Dispatcher _dispatcher;
+    private int _isRunning;
+    private long _stateVersion;
+
+    public SamplePluginViewModel(
+        string title,
+        string description,
+        Dispatcher dispatcher)
     {
         Title = title;
         Description = description;
+        _dispatcher = dispatcher
+            ?? throw new ArgumentNullException(nameof(dispatcher));
     }
 
     public string Title { get; }
@@ -401,17 +440,86 @@ public sealed partial class SamplePluginViewModel : ObservableObject
 
     public void MarkRunning()
     {
-        Status = "后台任务正在运行。";
+        var stateVersion = Interlocked.Increment(ref _stateVersion);
+        Interlocked.Exchange(ref _isRunning, 1);
+        QueueStatusUpdate(
+            "后台任务正在运行。",
+            stateVersion,
+            requireRunningState: true);
     }
 
     public void UpdateRuntime(TimeSpan elapsed)
     {
-        Status = $"后台任务正在运行，已运行 {elapsed.TotalSeconds:F0} 秒。";
+        if (Volatile.Read(ref _isRunning) == 0)
+        {
+            return;
+        }
+
+        QueueStatusUpdate(
+            $"后台任务正在运行，已运行 {elapsed.TotalSeconds:F0} 秒。",
+            Volatile.Read(ref _stateVersion),
+            requireRunningState: true);
     }
 
     public void MarkStopped()
     {
-        Status = "插件已停止。";
+        var stateVersion = Interlocked.Increment(ref _stateVersion);
+        Interlocked.Exchange(ref _isRunning, 0);
+        QueueStatusUpdate(
+            "插件已停止。",
+            stateVersion,
+            requireRunningState: false);
+    }
+
+    private void QueueStatusUpdate(
+        string status,
+        long stateVersion,
+        bool requireRunningState)
+    {
+        if (_dispatcher.HasShutdownStarted || _dispatcher.HasShutdownFinished)
+        {
+            return;
+        }
+
+        if (_dispatcher.CheckAccess())
+        {
+            ApplyStatus(status, stateVersion, requireRunningState);
+            return;
+        }
+
+        try
+        {
+            _dispatcher.BeginInvoke(
+                DispatcherPriority.DataBind,
+                new Action(
+                    () => ApplyStatus(
+                        status,
+                        stateVersion,
+                        requireRunningState)));
+        }
+        catch (InvalidOperationException)
+        {
+            // 应用正在关闭时 Dispatcher 可能拒绝新的回调。
+        }
+    }
+
+    private void ApplyStatus(
+        string status,
+        long stateVersion,
+        bool requireRunningState)
+    {
+        if (stateVersion != Volatile.Read(ref _stateVersion))
+        {
+            return;
+        }
+
+        if (requireRunningState
+            && Volatile.Read(ref _isRunning) == 0)
+        {
+            return;
+        }
+
+        Status = status;
     }
 }
 ```
@@ -425,6 +533,14 @@ public sealed partial class SamplePluginViewModel : ObservableObject
 字段名不能随意改成不符合工具包规则的名称，否则 XAML 中的绑定会找不到属性或命令。
 如果 ViewModel 中只有只读值，可以直接使用普通 `get` 属性，不必添加
 `[ObservableProperty]`。
+
+`QueueStatusUpdate` 的规则：
+
+- 已经在 UI 线程时直接赋值。
+- 在后台线程时通过 `Dispatcher.BeginInvoke` 排队。
+- Dispatcher 已关闭时不再投递更新。
+- `_stateVersion` 防止旧的停止/运行回调覆盖快速重启后的新状态。
+- 运行状态更新在执行时再次检查 `_isRunning`。
 
 ## 9. 如何实现插件 View
 
@@ -512,17 +628,28 @@ public FrameworkElement CreateView()
     {
         if (_view is null)
         {
-            _viewModel ??= CreateViewModel();
-            _view = new SamplePluginView
+            _view = new SamplePluginView();
+            _viewModel ??= CreateViewModel(_view.Dispatcher);
+            _view.DataContext = _viewModel;
+
+            if (_hasStopped)
             {
-                DataContext = _viewModel
-            };
+                _viewModel.MarkStopped();
+            }
+            else if (_workerTask is { IsCompleted: false })
+            {
+                _viewModel.MarkRunning();
+            }
         }
 
         return _view;
     }
 }
 ```
+
+ViewModel 的 Dispatcher 必须来自实际 View，也就是 `_view.Dispatcher`。不要在普通
+后台线程中使用 `Dispatcher.CurrentDispatcher` 创建 ViewModel，否则会得到与该
+后台线程绑定的 Dispatcher，而不是界面线程的 Dispatcher。
 
 新建插件时必须同步修改：
 
@@ -579,8 +706,9 @@ await pluginService.StopPluginAsync("sample.plugin");
 ```csharp
 _workerCancellation =
     CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-_viewModel.MarkRunning();
 _workerTask = RunBackgroundTaskAsync(_workerCancellation.Token);
+_hasStopped = false;
+_viewModel?.MarkRunning();
 ```
 
 后台循环必须响应取消：
@@ -593,6 +721,7 @@ try
         await Task.Delay(StatusUpdateInterval, cancellationToken)
             .ConfigureAwait(false);
 
+        cancellationToken.ThrowIfCancellationRequested();
         var viewModel = Volatile.Read(ref _viewModel);
         viewModel?.UpdateRuntime(elapsed.Elapsed);
     }
@@ -605,6 +734,7 @@ catch (OperationCanceledException) when (cancellationToken.IsCancellationRequest
 停止时取消任务并等待任务退出：
 
 ```csharp
+viewModel?.MarkStopped();
 workerCancellation.Cancel();
 
 try
@@ -613,13 +743,22 @@ try
 }
 finally
 {
-    // 清理任务和 CancellationTokenSource，并把界面状态改为已停止。
+    // 清理任务和 CancellationTokenSource。
 }
 ```
 
 新建插件时建议保留 `SamplePluginBase` 中现成的生命周期锁、任务保存和资源清理代码，
 只修改类名、日志文字和实际后台工作。不要为了让 `StartAsync` 保持“运行中”而等待
 一个不会结束的循环。
+
+统一线程更新规范：
+
+- 后台任务只执行异步工作，不直接写 `[ObservableProperty]` 生成的属性。
+- 后台任务使用 `Task.Delay(..., cancellationToken)`，不得使用 `Thread.Sleep`。
+- 每次等待后检查取消令牌，再请求 ViewModel 更新。
+- ViewModel 通过实际 View 的 Dispatcher 切回 UI 线程。
+- 停止时先清除 ViewModel 的运行标记，再取消并等待后台任务结束。
+- 不新增全局线程调度器；Dispatcher 由 View 的线程提供。
 
 宿主还可以通过配置覆盖 `AutoStart` 默认值。配置键格式为：
 
@@ -781,12 +920,15 @@ dotnet test .\121MES.Tests\121MES.Tests.csproj --filter "FullyQualifiedName~Plug
 - `plugin.json` 指向的 DLL 能正常加载。
 - `CreateView()` 返回正确的 View，且 `DataContext` 是插件 ViewModel。
 - XAML 能显示 ViewModel 数据，按钮命令可以执行。
+- 后台状态更新都在 View 的 Dispatcher 线程执行。
+- 停止后等待至少一个状态更新周期，界面不再变为运行状态。
+- 连续重复启动只保留一个后台任务，快速启动和停止不产生异常。
 - `AutoStart` 符合预期，停止后后台工作能够退出。
 - 日志中能看到插件加载和启停记录，没有缺依赖或重复 Id。
 
 如果要做自动化测试，可以参考现有测试：
 
-- `121MES.Tests/SamplePluginTests.cs`：元数据、View、ViewModel 绑定和启停。
+- `121MES.Tests/SamplePluginTests.cs`：元数据、View、Dispatcher 更新、重复启停和停止后无更新。
 - `121MES.Tests/PluginManagerLifecycleTests.cs`：插件加载、状态、自动启动和停止。
 - `121MES.Tests/PluginContextTests.cs`：上下文注入、日志和配置。
 - `121MES.Tests/PluginLoadSecurityTests.cs`：入口 DLL、依赖、重复项和异常隔离。
@@ -801,8 +943,10 @@ dotnet test .\121MES.Tests\121MES.Tests.csproj --filter "FullyQualifiedName~Plug
 - `plugin.json` 的 `entryAssembly` 是顶层 DLL 文件名。
 - 插件 `Id` 全局唯一且不再随意改变。
 - ViewModel 是 `partial`，属性和命令绑定名称正确。
-- `CreateView()` 返回 View 并设置了 ViewModel 的 `DataContext`。
-- `StartAsync`、后台循环和 `StopAsync` 正确使用取消令牌。
+- `CreateView()` 返回 View，用 View 的 Dispatcher 创建 ViewModel，并设置 `DataContext`。
+- 后台线程只通过 Dispatcher 更新绑定属性，没有 `Thread.Sleep` 或 `async void` 业务循环。
+- 重复启动不会创建重复任务，停止后不会继续更新界面。
+- `StartAsync`、后台循环和 `StopAsync` 正确使用取消令牌并等待任务结束。
 - 项目构建成功，插件包已出现在 `121MES.App/bin/.../Plugins/...`。
 - `dotnet test .\121MES.Next.sln` 通过。
 

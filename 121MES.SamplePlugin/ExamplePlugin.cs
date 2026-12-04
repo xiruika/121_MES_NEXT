@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Windows;
+using System.Windows.Threading;
 using Mes121.Contracts;
 using Mes121.SamplePlugin.ViewModels;
 using Mes121.SamplePlugin.Views;
@@ -21,6 +22,7 @@ public abstract class SamplePluginBase : IPlugin
     private SamplePluginView? _view;
     private CancellationTokenSource? _workerCancellation;
     private Task? _workerTask;
+    private bool _hasStopped;
 
     /// <inheritdoc />
     public abstract string Id { get; }
@@ -54,11 +56,18 @@ public abstract class SamplePluginBase : IPlugin
         {
             if (_view is null)
             {
-                _viewModel ??= CreateViewModel();
-                _view = new SamplePluginView
+                _view = new SamplePluginView();
+                _viewModel ??= CreateViewModel(_view.Dispatcher);
+                _view.DataContext = _viewModel;
+
+                if (_hasStopped)
                 {
-                    DataContext = _viewModel
-                };
+                    _viewModel.MarkStopped();
+                }
+                else if (_workerTask is { IsCompleted: false })
+                {
+                    _viewModel.MarkRunning();
+                }
             }
 
             return _view;
@@ -89,11 +98,11 @@ public abstract class SamplePluginBase : IPlugin
                     _workerTask = null;
                 }
 
-                _viewModel ??= CreateViewModel();
                 _workerCancellation =
                     CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                _viewModel.MarkRunning();
                 _workerTask = RunBackgroundTaskAsync(_workerCancellation.Token);
+                _hasStopped = false;
+                _viewModel?.MarkRunning();
             }
 
             _pluginContext?.LogInfo($"{Name} 已启动后台任务。");
@@ -120,6 +129,7 @@ public abstract class SamplePluginBase : IPlugin
                 workerTask = _workerTask;
                 workerCancellation = _workerCancellation;
                 viewModel = _viewModel;
+                _hasStopped = true;
             }
 
             if (workerTask is null || workerCancellation is null)
@@ -128,6 +138,7 @@ public abstract class SamplePluginBase : IPlugin
                 return;
             }
 
+            viewModel?.MarkStopped();
             workerCancellation.Cancel();
 
             try
@@ -150,7 +161,6 @@ public abstract class SamplePluginBase : IPlugin
                 }
 
                 workerCancellation.Dispose();
-                viewModel?.MarkStopped();
             }
 
             _pluginContext?.LogInfo($"{Name} 后台任务已停止。");
@@ -161,9 +171,12 @@ public abstract class SamplePluginBase : IPlugin
         }
     }
 
-    private SamplePluginViewModel CreateViewModel()
+    private SamplePluginViewModel CreateViewModel(Dispatcher dispatcher)
     {
-        return new SamplePluginViewModel(Name, Description);
+        return new SamplePluginViewModel(
+            Name,
+            Description,
+            dispatcher);
     }
 
     private async Task RunBackgroundTaskAsync(CancellationToken cancellationToken)
@@ -177,6 +190,7 @@ public abstract class SamplePluginBase : IPlugin
                 await Task.Delay(StatusUpdateInterval, cancellationToken)
                     .ConfigureAwait(false);
 
+                cancellationToken.ThrowIfCancellationRequested();
                 var viewModel = Volatile.Read(ref _viewModel);
                 viewModel?.UpdateRuntime(elapsed.Elapsed);
             }

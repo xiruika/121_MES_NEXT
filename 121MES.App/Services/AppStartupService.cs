@@ -1,6 +1,7 @@
 using Mes121.App.Services.Plugins;
 using Mes121.App.ViewModels;
 using Mes121.Contracts;
+using Mes121.Contracts.Configuration;
 using Mes121.Contracts.Logging;
 
 namespace Mes121.App.Services;
@@ -10,17 +11,35 @@ namespace Mes121.App.Services;
 /// </summary>
 internal sealed class AppStartupService : IDisposable
 {
-    private readonly FileLogService _logService;
+    private readonly object _stateSyncRoot = new();
+    private readonly ILogService _logService;
+    private readonly IConfigService? _configuredConfigService;
+    private readonly Func<IPluginContext, IConfigService, PluginManager> _pluginManagerFactory;
     private readonly CancellationTokenSource _autoStartCancellation = new();
 
-    private ConfigService? _configService;
+    private IConfigService? _configService;
     private PluginManager? _pluginManager;
     private Task _autoStartTask = Task.CompletedTask;
-    private int _autoStartWasStarted;
+    private Task? _stopTask;
+    private StartupState _startupState;
+    private bool _autoStartWasStarted;
+    private bool _stopRequested;
+    private int _isDisposed;
 
-    public AppStartupService(FileLogService logService)
+    internal AppStartupService(
+        ILogService logService,
+        string? pluginsDirectory = null,
+        IConfigService? configService = null,
+        Func<IPluginContext, IConfigService, PluginManager>? pluginManagerFactory = null)
     {
         _logService = logService ?? throw new ArgumentNullException(nameof(logService));
+        _configuredConfigService = configService;
+        _pluginManagerFactory = pluginManagerFactory
+            ?? ((pluginContext, resolvedConfigService) => new PluginManager(
+                _logService,
+                pluginsDirectory,
+                pluginContext,
+                resolvedConfigService));
     }
 
     /// <summary>
@@ -28,20 +47,83 @@ internal sealed class AppStartupService : IDisposable
     /// </summary>
     public void Start()
     {
-        if (_pluginManager is not null)
+        lock (_stateSyncRoot)
         {
-            throw new InvalidOperationException("应用启动服务已经启动。");
+            ThrowIfDisposed();
+
+            if (_startupState == StartupState.Started)
+            {
+                throw new InvalidOperationException("应用启动服务已经启动。");
+            }
+
+            if (_startupState == StartupState.Starting)
+            {
+                throw new InvalidOperationException("应用启动服务正在启动。");
+            }
+
+            if (_stopRequested)
+            {
+                throw new InvalidOperationException("应用启动服务已经请求停止，不能再次启动。");
+            }
+
+            _startupState = StartupState.Starting;
         }
 
-        _configService = new ConfigService(_logService);
-        var pluginContext = new PluginContext(
-            _logService,
-            _configService);
-        _pluginManager = new PluginManager(
-            _logService,
-            pluginContext: pluginContext,
-            configService: _configService);
-        _pluginManager.LoadPlugins();
+        IConfigService? configService = null;
+        PluginManager? pluginManager = null;
+
+        try
+        {
+            configService = _configuredConfigService ?? new ConfigService(_logService);
+            var pluginContext = new PluginContext(
+                _logService,
+                configService);
+            pluginManager = _pluginManagerFactory(
+                pluginContext,
+                configService);
+            pluginManager.LoadPlugins();
+
+            lock (_stateSyncRoot)
+            {
+                ThrowIfDisposed();
+
+                if (_stopRequested)
+                {
+                    throw new InvalidOperationException(
+                        "应用启动服务在启动过程中收到了停止请求。");
+                }
+
+                _configService = configService;
+                _pluginManager = pluginManager;
+                _startupState = StartupState.Started;
+            }
+        }
+        catch
+        {
+            try
+            {
+                pluginManager?.StopAllPluginsAsync().GetAwaiter().GetResult();
+            }
+            catch (Exception cleanupException)
+            {
+                _logService.Error(
+                    "应用启动失败后清理已加载插件资源时发生异常。",
+                    cleanupException);
+            }
+
+            lock (_stateSyncRoot)
+            {
+                _configService = null;
+                _pluginManager = null;
+
+                if (_startupState == StartupState.Starting)
+                {
+                    _startupState = StartupState.NotStarted;
+                }
+            }
+
+            throw;
+        }
     }
 
     /// <summary>
@@ -49,19 +131,32 @@ internal sealed class AppStartupService : IDisposable
     /// </summary>
     public void StartAutoStartPlugins()
     {
-        if (_pluginManager is null)
+        lock (_stateSyncRoot)
         {
-            throw new InvalidOperationException("应用启动服务尚未启动。");
-        }
+            ThrowIfDisposed();
 
-        if (Interlocked.Exchange(ref _autoStartWasStarted, 1) != 0)
-        {
-            return;
-        }
+            if (_startupState != StartupState.Started || _pluginManager is null)
+            {
+                throw new InvalidOperationException("应用启动服务尚未启动。");
+            }
 
-        _autoStartTask = RunAutoStartPluginsAsync(
-            _pluginManager,
-            _autoStartCancellation.Token);
+            if (_stopRequested)
+            {
+                _logService.Info("应用正在停止，忽略插件自动启动请求。");
+                return;
+            }
+
+            if (_autoStartWasStarted)
+            {
+                _logService.Info("插件自动启动批次已经启动，忽略重复请求。");
+                return;
+            }
+
+            _autoStartWasStarted = true;
+            _autoStartTask = RunAutoStartPluginsAsync(
+                _pluginManager,
+                _autoStartCancellation.Token);
+        }
     }
 
     /// <summary>
@@ -69,43 +164,156 @@ internal sealed class AppStartupService : IDisposable
     /// </summary>
     public MainWindowViewModel CreateMainWindowViewModel()
     {
-        if (_pluginManager is null || _configService is null)
+        PluginManager pluginManager;
+        IConfigService configService;
+
+        lock (_stateSyncRoot)
         {
-            throw new InvalidOperationException("应用启动服务尚未启动。");
+            ThrowIfDisposed();
+
+            if (_startupState != StartupState.Started
+                || _pluginManager is null
+                || _configService is null
+                || _stopRequested)
+            {
+                throw new InvalidOperationException("应用启动服务尚未启动或正在停止。");
+            }
+
+            pluginManager = _pluginManager;
+            configService = _configService;
         }
 
-        IPluginService pluginService = _pluginManager;
+        IPluginService pluginService = pluginManager;
         return new MainWindowViewModel(
             pluginService,
             _logService,
-            _configService);
+            configService);
     }
 
     /// <summary>
     /// 取消自动启动并停止全部插件。
     /// </summary>
-    public async Task StopAsync()
+    public Task StopAsync()
     {
-        _autoStartCancellation.Cancel();
+        lock (_stateSyncRoot)
+        {
+            if (_stopTask is not null)
+            {
+                return _stopTask;
+            }
+
+            _stopRequested = true;
+            _startupState = StartupState.Stopped;
+            _stopTask = StopCoreAsync(
+                _autoStartTask,
+                _pluginManager,
+                _autoStartCancellation);
+            return _stopTask;
+        }
+    }
+
+    public void Dispose()
+    {
+        CancellationTokenSource autoStartCancellation;
+
+        lock (_stateSyncRoot)
+        {
+            if (Interlocked.Exchange(ref _isDisposed, 1) != 0)
+            {
+                return;
+            }
+
+            _stopRequested = true;
+            _startupState = StartupState.Stopped;
+            autoStartCancellation = _autoStartCancellation;
+        }
 
         try
         {
-            await _autoStartTask.ConfigureAwait(false);
+            autoStartCancellation.Cancel();
+        }
+        catch (Exception exception)
+        {
+            _logService.Error(
+                "释放应用启动服务时取消自动启动任务失败。",
+                exception);
+        }
+        finally
+        {
+            autoStartCancellation.Dispose();
+        }
+    }
+
+    internal bool IsStarted
+    {
+        get
+        {
+            lock (_stateSyncRoot)
+            {
+                return _startupState == StartupState.Started;
+            }
+        }
+    }
+
+    internal IPluginService? PluginService
+    {
+        get
+        {
+            lock (_stateSyncRoot)
+            {
+                return _pluginManager;
+            }
+        }
+    }
+
+    private async Task StopCoreAsync(
+        Task autoStartTask,
+        PluginManager? pluginManager,
+        CancellationTokenSource autoStartCancellation)
+    {
+        // OnExit cannot be asynchronous. Yield before cancelling callbacks and
+        // stopping plugins so synchronous waiting on the UI thread cannot deadlock.
+        await Task.CompletedTask
+            .ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+
+        try
+        {
+            autoStartCancellation.Cancel();
+        }
+        catch (Exception exception)
+        {
+            _logService.Error(
+                "停止应用时取消插件自动启动批次失败。",
+                exception);
+        }
+
+        try
+        {
+            await autoStartTask.ConfigureAwait(false);
         }
         catch (Exception exception)
         {
             _logService.Error("等待插件自动启动结束时失败。", exception);
         }
 
-        if (_pluginManager is not null)
+        if (pluginManager is null)
         {
-            await _pluginManager.StopAllPluginsAsync().ConfigureAwait(false);
+            return;
         }
-    }
 
-    public void Dispose()
-    {
-        _autoStartCancellation.Dispose();
+        await Task.CompletedTask
+            .ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+
+        try
+        {
+            await pluginManager
+                .StopAllPluginsAsync()
+                .ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            _logService.Error("退出时停止全部插件失败。", exception);
+        }
     }
 
     private async Task RunAutoStartPluginsAsync(
@@ -122,5 +330,21 @@ internal sealed class AppStartupService : IDisposable
         {
             _logService.Error("插件自动启动流程发生未处理异常。", exception);
         }
+    }
+
+    private void ThrowIfDisposed()
+    {
+        if (Volatile.Read(ref _isDisposed) != 0)
+        {
+            throw new ObjectDisposedException(nameof(AppStartupService));
+        }
+    }
+
+    private enum StartupState
+    {
+        NotStarted,
+        Starting,
+        Started,
+        Stopped
     }
 }
