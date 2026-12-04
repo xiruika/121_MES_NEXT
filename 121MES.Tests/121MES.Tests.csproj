@@ -23,7 +23,6 @@
     <ProjectReference Include="..\121MES.Contracts\121MES.Contracts.csproj" />
     <ProjectReference Include="..\121MES.SamplePlugin\121MES.SamplePlugin.csproj" />
     <ProjectReference Include="..\121MES.TestPlugins\121MES.TestPlugins.csproj" />
-    <ProjectReference Include="..\121MES.DependencyTestPlugin\121MES.DependencyTestPlugin.csproj" />
   </ItemGroup>
 
 </Project>

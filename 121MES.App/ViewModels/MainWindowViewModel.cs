@@ -1,6 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using Mes121.App.Services;
+using Mes121.Contracts;
 using Mes121.Contracts.Configuration;
 using Mes121.Contracts.Logging;
 
@@ -17,19 +17,19 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     /// <summary>
     /// 创建主窗口 ViewModel。
     /// </summary>
-    /// <param name="pluginManager">现有插件服务，负责加载、注册和生命周期。</param>
+    /// <param name="pluginService">插件查询、注册和生命周期服务。</param>
     /// <param name="logService">日志服务。</param>
     /// <param name="configService">现有配置服务，用于保存插件界面移除状态。</param>
     public MainWindowViewModel(
-        PluginManager pluginManager,
+        IPluginService pluginService,
         ILogService logService,
         IConfigService? configService = null)
     {
-        ArgumentNullException.ThrowIfNull(pluginManager);
+        ArgumentNullException.ThrowIfNull(pluginService);
         _logService = logService ?? throw new ArgumentNullException(nameof(logService));
 
         PluginMenu = new PluginMenuViewModel(
-            pluginManager,
+            pluginService,
             logService,
             configService);
         PluginContent = new PluginContentViewModel(logService);

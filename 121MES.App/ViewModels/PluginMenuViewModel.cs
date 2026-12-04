@@ -3,7 +3,6 @@ using System.ComponentModel;
 using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using Mes121.App.Services;
 using Mes121.Contracts;
 using Mes121.Contracts.Configuration;
 using Mes121.Contracts.Logging;
@@ -17,7 +16,7 @@ public sealed partial class PluginMenuViewModel : ObservableObject, IDisposable
 {
     private const string DisabledPluginIdsConfigKey = "Plugins.DisabledIds";
 
-    private readonly PluginManager _pluginManager;
+    private readonly IPluginService _pluginService;
     private readonly ILogService _logService;
     private readonly IConfigService? _configService;
     private readonly Dispatcher _dispatcher;
@@ -31,27 +30,27 @@ public sealed partial class PluginMenuViewModel : ObservableObject, IDisposable
     /// <summary>
     /// 创建插件菜单并读取上次保存的插件活动状态。
     /// </summary>
-    /// <param name="pluginManager">提供插件查询、状态和启停。</param>
+    /// <param name="pluginService">提供插件查询、状态和启停。</param>
     /// <param name="logService">用于记录菜单操作失败。</param>
     /// <param name="configService">可选的配置服务，用于保存被移除的插件界面 Id。</param>
     public PluginMenuViewModel(
-        PluginManager pluginManager,
+        IPluginService pluginService,
         ILogService logService,
         IConfigService? configService = null)
     {
-        _pluginManager = pluginManager
-            ?? throw new ArgumentNullException(nameof(pluginManager));
+        _pluginService = pluginService
+            ?? throw new ArgumentNullException(nameof(pluginService));
         _logService = logService ?? throw new ArgumentNullException(nameof(logService));
         _configService = configService;
         _dispatcher = Dispatcher.CurrentDispatcher;
 
         LoadDisabledPluginIds();
 
-        foreach (var plugin in pluginManager
+        foreach (var plugin in pluginService
                      .GetAllPlugins()
                      .OrderBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase))
         {
-            var menuItem = new PluginMenuItemViewModel(pluginManager, plugin);
+            var menuItem = new PluginMenuItemViewModel(pluginService, plugin);
             menuItem.PropertyChanged += OnMenuItemPropertyChanged;
             PluginItems.Add(menuItem);
             _menuItemsById.Add(menuItem.Id, menuItem);
@@ -61,7 +60,7 @@ public sealed partial class PluginMenuViewModel : ObservableObject, IDisposable
                 continue;
             }
 
-            if (!_pluginManager.DeactivateLoadedPlugin(menuItem.Id))
+            if (!_pluginService.DeactivateLoadedPlugin(menuItem.Id))
             {
                 _logService.Error($"无法停用已移除的插件：{menuItem.Name}（{menuItem.Id}）");
             }
@@ -69,7 +68,7 @@ public sealed partial class PluginMenuViewModel : ObservableObject, IDisposable
             menuItem.RefreshStatus();
         }
 
-        _pluginManager.PluginStatusChanged += OnPluginStatusChanged;
+        _pluginService.PluginStatusChanged += OnPluginStatusChanged;
 
         // 补齐创建菜单项与完成订阅之间可能发生的状态变化。
         foreach (var menuItem in PluginItems)
@@ -152,7 +151,7 @@ public sealed partial class PluginMenuViewModel : ObservableObject, IDisposable
             return;
         }
 
-        await _pluginManager.StopPluginAsync(plugin.Id);
+        await _pluginService.StopPluginAsync(plugin.Id);
         RefreshSelectedPluginState(plugin);
     }
 
@@ -170,7 +169,7 @@ public sealed partial class PluginMenuViewModel : ObservableObject, IDisposable
             return false;
         }
 
-        if (!await _pluginManager.RemovePluginAsync(plugin.Id))
+        if (!await _pluginService.RemovePluginAsync(plugin.Id))
         {
             menuItem.RefreshStatus();
             RefreshSelectedPluginState(plugin);
@@ -198,7 +197,7 @@ public sealed partial class PluginMenuViewModel : ObservableObject, IDisposable
             return;
         }
 
-        _pluginManager.PluginStatusChanged -= OnPluginStatusChanged;
+        _pluginService.PluginStatusChanged -= OnPluginStatusChanged;
 
         foreach (var menuItem in PluginItems)
         {
@@ -223,8 +222,8 @@ public sealed partial class PluginMenuViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            if (_pluginManager.GetPluginStatus(value.Id) is null
-                && !_pluginManager.AddPlugin(value))
+            if (_pluginService.GetPluginStatus(value.Id) is null
+                && !_pluginService.AddPlugin(value))
             {
                 _logService.Error($"无法重新添加插件：{value.Name}（{value.Id}）");
                 SelectedPlugin = null;

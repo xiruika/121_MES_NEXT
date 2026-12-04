@@ -4,7 +4,7 @@ using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
-using Mes121.App.Services;
+using Mes121.App.Services.Plugins;
 using Mes121.App.ViewModels;
 using Mes121.App.Views;
 using Mes121.Contracts;
@@ -42,7 +42,8 @@ public sealed class MainWindowPluginMenuTests
                 var startB = context.Manager.StartPluginAsync(PluginBId);
                 PumpDispatcherUntil(startB);
 
-                var viewModel = new MainWindowViewModel(context.Manager, context.LogService);
+                IPluginService pluginService = context.Manager;
+                var viewModel = new MainWindowViewModel(pluginService, context.LogService);
                 window = new MainWindow
                 {
                     DataContext = viewModel
@@ -160,7 +161,7 @@ public sealed class MainWindowPluginMenuTests
     }
 
     [Fact]
-    public void PluginWithoutView_AddsPlaceholderToContentCollection()
+    public void PluginWithoutView_AddsFallbackContent()
     {
         RunOnStaThread(() =>
         {
@@ -172,15 +173,21 @@ public sealed class MainWindowPluginMenuTests
 
                 var plugin = Assert.IsAssignableFrom<IPlugin>(
                     context.Manager.GetPluginById(NoViewPluginId));
-                var viewModel = new MainWindowViewModel(context.Manager, context.LogService);
+                IPluginService pluginService = context.Manager;
+                var viewModel = new MainWindowViewModel(pluginService, context.LogService);
                 try
                 {
                     viewModel.PluginMenu.SelectedPlugin = plugin;
                     var contentItem = viewModel.PluginContent.PluginContents.Single(
                         item => ReferenceEquals(item.Plugin, plugin));
-                    var placeholder = Assert.IsType<PluginContentPlaceholder>(contentItem.Content);
+                    var fallback = Assert.IsType<Border>(contentItem.Content);
+                    var panel = Assert.IsType<StackPanel>(fallback.Child);
+                    var message = panel.Children
+                        .OfType<TextBlock>()
+                        .Last()
+                        .Text;
 
-                    Assert.Contains("未提供可显示的界面", placeholder.Message);
+                    Assert.Contains("未提供可显示的界面", message);
                     Assert.Same(contentItem, viewModel.PluginContent.SelectedContent);
                 }
                 finally
@@ -206,8 +213,9 @@ public sealed class MainWindowPluginMenuTests
             try
             {
                 context.Manager.LoadPlugins();
+                IPluginService firstPluginService = context.Manager;
                 var firstViewModel = new MainWindowViewModel(
-                    context.Manager,
+                    firstPluginService,
                     context.LogService,
                     configService);
                 var pluginA = firstViewModel.PluginMenu.PluginItems
@@ -227,8 +235,9 @@ public sealed class MainWindowPluginMenuTests
                     context.LogService,
                     context.PluginDirectory);
                 restartedManager.LoadPlugins();
+                IPluginService restartedPluginService = restartedManager;
                 var restartedViewModel = new MainWindowViewModel(
-                    restartedManager,
+                    restartedPluginService,
                     context.LogService,
                     configService);
                 var restartedPluginItem = restartedViewModel.PluginMenu.PluginItems.Single(
@@ -280,7 +289,8 @@ public sealed class MainWindowPluginMenuTests
             try
             {
                 context.Manager.LoadPlugins();
-                viewModel = new MainWindowViewModel(context.Manager, context.LogService);
+                IPluginService pluginService = context.Manager;
+                viewModel = new MainWindowViewModel(pluginService, context.LogService);
 
                 var pluginAItem = viewModel.PluginMenu.PluginItems.Single(
                     item => item.Id == PluginAId);

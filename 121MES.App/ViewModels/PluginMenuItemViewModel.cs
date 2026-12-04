@@ -1,5 +1,4 @@
 using CommunityToolkit.Mvvm.ComponentModel;
-using Mes121.App.Services;
 using Mes121.Contracts;
 
 namespace Mes121.App.ViewModels;
@@ -9,18 +8,18 @@ namespace Mes121.App.ViewModels;
 /// </summary>
 public sealed partial class PluginMenuItemViewModel : ObservableObject, IDisposable
 {
-    private readonly PluginManager _pluginManager;
+    private readonly IPluginService _pluginService;
     private int _isDisposed;
 
     /// <summary>
     /// 创建插件菜单项并读取初始状态。
     /// </summary>
-    /// <param name="pluginManager">提供插件当前状态。</param>
+    /// <param name="pluginService">提供插件当前状态和错误。</param>
     /// <param name="plugin">菜单项对应的插件。</param>
-    public PluginMenuItemViewModel(PluginManager pluginManager, IPlugin plugin)
+    public PluginMenuItemViewModel(IPluginService pluginService, IPlugin plugin)
     {
-        _pluginManager = pluginManager
-            ?? throw new ArgumentNullException(nameof(pluginManager));
+        _pluginService = pluginService
+            ?? throw new ArgumentNullException(nameof(pluginService));
         Plugin = plugin ?? throw new ArgumentNullException(nameof(plugin));
 
         RefreshStatus();
@@ -71,8 +70,8 @@ public sealed partial class PluginMenuItemViewModel : ObservableObject, IDisposa
         }
 
         ApplyStatus(
-            _pluginManager.GetPluginStatus(Id),
-            _pluginManager.GetPluginError(Id));
+            _pluginService.GetPluginStatus(Id),
+            _pluginService.GetPluginError(Id));
     }
 
     /// <summary>

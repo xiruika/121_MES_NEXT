@@ -1,4 +1,7 @@
 using System.Collections.ObjectModel;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Mes121.Contracts;
 using Mes121.Contracts.Logging;
@@ -109,27 +112,68 @@ public sealed partial class PluginContentViewModel : ObservableObject
         {
             var view = plugin.CreateView();
             content = view is null
-                ? new PluginContentPlaceholder(
+                ? CreateFallbackContent(
                     $"插件“{plugin.Name}”未提供可显示的界面。")
                 : view;
         }
         catch (NotSupportedException)
         {
-            content = new PluginContentPlaceholder(
+            content = CreateFallbackContent(
                 $"插件“{plugin.Name}”未提供可显示的界面。");
         }
         catch (NotImplementedException)
         {
-            content = new PluginContentPlaceholder(
+            content = CreateFallbackContent(
                 $"插件“{plugin.Name}”未提供可显示的界面。");
         }
         catch (Exception exception)
         {
             _logService.Error($"创建插件“{plugin.Name}”界面失败。", exception);
-            content = new PluginContentPlaceholder(
+            content = CreateFallbackContent(
                 $"插件“{plugin.Name}”界面加载失败，请查看日志。");
         }
 
         return new PluginContentViewItem(plugin, content);
+    }
+
+    private static FrameworkElement CreateFallbackContent(string message)
+    {
+        var panel = new StackPanel
+        {
+            MaxWidth = 480,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        panel.Children.Add(
+            new TextBlock
+            {
+                Text = "插件界面",
+                HorizontalAlignment = HorizontalAlignment.Center,
+                FontSize = 22,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(Color.FromRgb(0x17, 0x32, 0x4D))
+            });
+        panel.Children.Add(
+            new TextBlock
+            {
+                Margin = new Thickness(0, 12, 0, 0),
+                Text = message,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                FontSize = 14,
+                Foreground = new SolidColorBrush(Color.FromRgb(0x7A, 0x8D, 0xA0)),
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap
+            });
+
+        return new Border
+        {
+            Padding = new Thickness(40),
+            Background = Brushes.White,
+            BorderBrush = new SolidColorBrush(
+                Color.FromRgb(0xDD, 0xE5, 0xEF)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            Child = panel
+        };
     }
 }

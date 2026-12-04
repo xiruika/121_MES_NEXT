@@ -1,7 +1,6 @@
-using System.Collections;
 using System.IO;
 using System.Reflection;
-using Mes121.App.Services;
+using Mes121.App.Services.Plugins;
 using Mes121.Contracts;
 using Mes121.Contracts.Configuration;
 using Mes121.Contracts.Logging;
@@ -18,6 +17,55 @@ public sealed class PluginManagerLifecycleTests
     private const string StopFailurePluginId = "test.stop-failure";
     private const string StartupCancellationPluginId = "test.startup-cancellation";
     private const string AutoStartRecoveryPluginId = "test.z.auto-start-recovery";
+
+    [Fact]
+    public async Task PluginManager_CanBeUsedThroughPluginServiceInterface()
+    {
+        var context = CreateManager();
+
+        try
+        {
+            IPluginService pluginService = context.Manager;
+            PluginStatusChangedEventArgs? lastStatusChange = null;
+            pluginService.PluginStatusChanged += (_, eventArgs) =>
+                lastStatusChange = eventArgs;
+
+            context.Manager.LoadPlugins();
+
+            var plugin = Assert.IsAssignableFrom<IPlugin>(
+                pluginService.GetPluginById(RunningPluginAId));
+            Assert.Contains(
+                pluginService.GetAllPlugins(),
+                item => ReferenceEquals(item, plugin));
+            Assert.Equal(
+                PluginStatus.Loaded,
+                pluginService.GetPluginStatus(RunningPluginAId));
+            Assert.Null(pluginService.GetPluginError(RunningPluginAId));
+
+            Assert.True(await pluginService.StartPluginAsync(RunningPluginAId));
+            Assert.Equal(
+                PluginStatus.Running,
+                pluginService.GetPluginStatus(RunningPluginAId));
+            Assert.Equal(PluginStatus.Running, lastStatusChange?.NewStatus);
+
+            Assert.True(await pluginService.StopPluginAsync(RunningPluginAId));
+            Assert.Equal(
+                PluginStatus.Stopped,
+                pluginService.GetPluginStatus(RunningPluginAId));
+
+            Assert.True(await pluginService.RemovePluginAsync(RunningPluginAId));
+            Assert.Null(pluginService.GetPluginById(RunningPluginAId));
+            Assert.True(pluginService.AddPlugin(plugin));
+            Assert.Equal(
+                PluginStatus.Loaded,
+                pluginService.GetPluginStatus(RunningPluginAId));
+        }
+        finally
+        {
+            await context.Manager.StopAllPluginsAsync();
+            TryDeleteDirectory(context.TestDirectory);
+        }
+    }
 
     [Fact]
     public async Task StatusChanges_RaiseSingleEventForEveryRealTransition()
@@ -840,13 +888,13 @@ public sealed class PluginManagerLifecycleTests
         PluginManager manager,
         string pluginId)
     {
-        var pluginsField = typeof(PluginManager).GetField(
-            "_plugins",
+        var registryField = typeof(PluginManager).GetField(
+            "_registry",
             BindingFlags.Instance | BindingFlags.NonPublic)
-            ?? throw new InvalidOperationException("无法定位插件注册表字段。");
-        var plugins = pluginsField.GetValue(manager) as IDictionary
-            ?? throw new InvalidOperationException("无法读取插件注册表。");
-        var registration = plugins[pluginId]
+            ?? throw new InvalidOperationException("无法定位插件注册表对象。");
+        var registry = registryField.GetValue(manager) as PluginRegistry
+            ?? throw new InvalidOperationException("无法读取插件注册表对象。");
+        var registration = registry.GetRegistration(pluginId)
             ?? throw new InvalidOperationException($"无法定位插件注册信息：{pluginId}");
         var cancellationField = registration.GetType().GetField(
             "_runCancellation",

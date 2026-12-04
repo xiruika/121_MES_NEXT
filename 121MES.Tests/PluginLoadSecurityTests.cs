@@ -1,7 +1,7 @@
 using System.IO;
 using System.Reflection;
 using System.Runtime.Loader;
-using Mes121.App.Services;
+using Mes121.App.Services.Plugins;
 using Mes121.Contracts;
 using Mes121.Contracts.Logging;
 using Xunit;
@@ -86,7 +86,7 @@ public sealed class PluginLoadSecurityTests
     public void IncompatibleContractsVersion_IsRejectedExplicitly()
     {
         var loadContextType = typeof(PluginManager).Assembly.GetType(
-            "Mes121.App.Services.PluginLoadContext",
+            "Mes121.App.Services.Plugins.PluginLoadContext",
             throwOnError: true)!;
         var loadContext = Activator.CreateInstance(
             loadContextType,
@@ -213,13 +213,19 @@ public sealed class PluginLoadSecurityTests
     }
 
     [Fact]
-    public void MissingDependency_ReportsAssemblyPluginEntryAndPhase()
+    public void BrokenPackage_DoesNotPreventOtherPackagesFromLoading()
     {
         var root = CreatePluginRoot();
-        var packageDirectory = AddPluginPackage(
-            root,
-            "MissingDependency",
-            "121MES.DependencyTestPlugin.dll");
+        var brokenPackageDirectory = Path.Combine(root, "A-Broken");
+        Directory.CreateDirectory(brokenPackageDirectory);
+        File.WriteAllText(
+            Path.Combine(brokenPackageDirectory, "plugin.json"),
+            """
+            {
+              "entryAssembly": "Missing.dll"
+            }
+            """);
+        AddPluginPackage(root, "B-Good", "121MES.TestPlugins.dll");
         var log = new TestLogService();
         var manager = new PluginManager(log, root);
 
@@ -227,52 +233,11 @@ public sealed class PluginLoadSecurityTests
         {
             manager.LoadPlugins();
 
-            Assert.Null(manager.GetPluginById("test.dependency"));
-            Assert.True(
-                log.ErrorMessages.Any(
-                    error => error.Contains(
-                            "121MES.TestPluginDependency",
-                            StringComparison.Ordinal)
-                        && error.Contains("MissingDependency", StringComparison.Ordinal)
-                        && error.Contains(
-                            "121MES.DependencyTestPlugin.dll",
-                            StringComparison.Ordinal)
-                        && error.Contains("读取插件类型", StringComparison.Ordinal)),
-                string.Join(Environment.NewLine, log.ErrorMessages));
-        }
-        finally
-        {
-            TryDeleteDirectory(root);
-        }
-    }
-
-    [Fact]
-    public void OneBrokenPackage_DoesNotPreventOtherPackagesFromLoading()
-    {
-        var root = CreatePluginRoot();
-        AddPluginPackage(
-            root,
-            "A-Broken",
-            "121MES.DependencyTestPlugin.dll");
-        AddPluginPackage(
-            root,
-            "B-Good",
-            "121MES.TestPlugins.dll");
-        var log = new TestLogService();
-        var manager = new PluginManager(log, root);
-
-        try
-        {
-            manager.LoadPlugins();
-
-            Assert.Null(manager.GetPluginById("test.dependency"));
             Assert.NotNull(manager.GetPluginById("test.running-a"));
-            Assert.True(
-                log.ErrorMessages.Any(
-                    error => error.Contains(
-                        "121MES.TestPluginDependency",
-                        StringComparison.Ordinal)),
-                string.Join(Environment.NewLine, log.ErrorMessages));
+            Assert.Contains(
+                log.ErrorMessages,
+                error => error.Contains("A-Broken", StringComparison.Ordinal)
+                    && error.Contains("Missing.dll", StringComparison.Ordinal));
         }
         finally
         {

@@ -3,7 +3,6 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        xmlns:viewModels="clr-namespace:Mes121.App.ViewModels"
         mc:Ignorable="d"
         Title="{Binding Title}"
         Width="1040"
@@ -12,33 +11,6 @@
         MinHeight="480"
         WindowStartupLocation="CenterScreen"
         Background="#F3F6FA">
-    <Window.Resources>
-        <DataTemplate DataType="{x:Type viewModels:PluginContentPlaceholder}">
-            <Border Padding="40"
-                    Background="White"
-                    BorderBrush="#DDE5EF"
-                    BorderThickness="1"
-                    CornerRadius="10">
-                <StackPanel MaxWidth="480"
-                            HorizontalAlignment="Center"
-                            VerticalAlignment="Center">
-                    <TextBlock HorizontalAlignment="Center"
-                               FontSize="22"
-                               FontWeight="SemiBold"
-                               Foreground="#17324D"
-                               Text="插件界面" />
-                    <TextBlock Margin="0,12,0,0"
-                               HorizontalAlignment="Center"
-                               FontSize="14"
-                               Foreground="#7A8DA0"
-                               Text="{Binding Message}"
-                               TextAlignment="Center"
-                               TextWrapping="Wrap" />
-                </StackPanel>
-            </Border>
-        </DataTemplate>
-    </Window.Resources>
-
     <Grid>
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="260" />
