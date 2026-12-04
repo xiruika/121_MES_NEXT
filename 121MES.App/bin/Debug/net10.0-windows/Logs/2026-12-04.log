@@ -143,3 +143,9 @@
 [2026-12-04 14:28:00.111] [INFO] 插件已从活动中移除：示例插件（sample.plugin）
 [2026-12-04 14:28:00.800] [INFO] 已注册插件：示例插件（sample.plugin）
 [2026-12-04 14:28:02.974] [INFO] 系统状态已切换为：已停止
+[2026-12-04 14:47:54.785] [INFO] 开始发现插件，目录：E:\代码\CSharpProjects\121MES.Next\121MES.App\bin\Debug\net10.0-windows\Plugins
+[2026-12-04 14:47:54.796] [INFO] 正在加载插件程序集：E:\代码\CSharpProjects\121MES.Next\121MES.App\bin\Debug\net10.0-windows\Plugins\SamplePlugin\121MES.SamplePlugin.dll
+[2026-12-04 14:47:54.800] [INFO] 已注册插件：示例插件 B（sample.plugin.b）
+[2026-12-04 14:47:54.800] [INFO] 已注册插件：示例插件 C（sample.plugin.c）
+[2026-12-04 14:47:54.800] [INFO] 已注册插件：示例插件（sample.plugin）
+[2026-12-04 14:47:54.800] [INFO] 插件加载完成：成功 3 个，失败文件 0 个。
