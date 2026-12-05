@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Mes121.App.Services;
 using Mes121.Contracts;
 using Mes121.Contracts.Configuration;
 using Mes121.Contracts.Logging;
@@ -12,7 +13,7 @@ namespace Mes121.App.ViewModels;
 /// <summary>
 /// 管理插件菜单数据、选择状态和插件活动启停。
 /// </summary>
-public sealed partial class PluginMenuViewModel : ObservableObject, IDisposable
+internal sealed partial class PluginMenuViewModel : ObservableObject, IDisposable
 {
     private const string DisabledPluginIdsConfigKey = "Plugins.DisabledIds";
 
@@ -86,37 +87,9 @@ public sealed partial class PluginMenuViewModel : ObservableObject, IDisposable
     /// <summary>获取是否存在插件菜单项。</summary>
     public bool HasPlugins => PluginItems.Count > 0;
 
-    /// <summary>获取或设置当前选中的插件。</summary>
+    /// <summary>获取当前选中的菜单项及其唯一状态副本。</summary>
     [ObservableProperty]
-    private IPlugin? _selectedPlugin;
-
-    /// <summary>获取当前选中插件的显示名称。</summary>
-    [ObservableProperty]
-    private string _selectedPluginName = "暂无选中插件";
-
-    /// <summary>获取当前选中插件的运行状态。</summary>
-    [ObservableProperty]
-    private PluginStatus? _selectedPluginStatus;
-
-    /// <summary>获取当前插件状态的中文文本。</summary>
-    [ObservableProperty]
-    private string _selectedPluginStatusText = "未选择";
-
-    /// <summary>获取当前选中插件最近一次失败信息。</summary>
-    [ObservableProperty]
-    private string? _selectedPluginError;
-
-    /// <summary>获取适合界面显示的错误摘要。</summary>
-    [ObservableProperty]
-    private string? _selectedPluginErrorMessage;
-
-    /// <summary>获取当前选中插件是否允许启动。</summary>
-    [ObservableProperty]
-    private bool _canStartSelectedPlugin;
-
-    /// <summary>获取当前选中插件是否允许停止。</summary>
-    [ObservableProperty]
-    private bool _canStopSelectedPlugin;
+    private PluginMenuItemViewModel? _selectedMenuItem;
 
     /// <summary>
     /// 选择第一个未被移除的插件。
@@ -128,19 +101,8 @@ public sealed partial class PluginMenuViewModel : ObservableObject, IDisposable
             return;
         }
 
-        SelectedPlugin = PluginItems
-            .FirstOrDefault(item => !_disabledPluginIds.Contains(item.Id))
-            ?.Plugin;
-    }
-
-    /// <summary>
-    /// 选择指定插件。
-    /// </summary>
-    /// <param name="plugin">需要选择的插件；null 表示清空选择。</param>
-    [RelayCommand]
-    private void SelectPlugin(IPlugin? plugin)
-    {
-        SelectedPlugin = plugin;
+        SelectedMenuItem = PluginItems
+            .FirstOrDefault(item => !_disabledPluginIds.Contains(item.Id));
     }
 
     /// <summary>
@@ -149,7 +111,7 @@ public sealed partial class PluginMenuViewModel : ObservableObject, IDisposable
     [RelayCommand(CanExecute = nameof(CanStartSelectedPlugin))]
     private async Task StartSelectedPluginAsync()
     {
-        var plugin = SelectedPlugin;
+        var plugin = SelectedMenuItem?.Plugin;
         if (plugin is null)
         {
             return;
@@ -159,13 +121,21 @@ public sealed partial class PluginMenuViewModel : ObservableObject, IDisposable
         RefreshSelectedPluginStateFromService(plugin);
     }
 
+    private bool CanStartSelectedPlugin()
+    {
+        return SelectedMenuItem?.Status is
+            PluginStatus.Loaded or
+            PluginStatus.Stopped or
+            PluginStatus.Faulted;
+    }
+
     /// <summary>
     /// 停止当前选中插件并刷新状态和错误信息。
     /// </summary>
     [RelayCommand(CanExecute = nameof(CanStopSelectedPlugin))]
     private async Task StopSelectedPluginAsync()
     {
-        var plugin = SelectedPlugin;
+        var plugin = SelectedMenuItem?.Plugin;
         if (plugin is null)
         {
             return;
@@ -173,6 +143,14 @@ public sealed partial class PluginMenuViewModel : ObservableObject, IDisposable
 
         await _pluginService.StopPluginAsync(plugin.Id);
         RefreshSelectedPluginStateFromService(plugin);
+    }
+
+    private bool CanStopSelectedPlugin()
+    {
+        return SelectedMenuItem?.Status is
+            PluginStatus.Loaded or
+            PluginStatus.Running or
+            PluginStatus.Faulted;
     }
 
     /// <summary>
@@ -192,16 +170,16 @@ public sealed partial class PluginMenuViewModel : ObservableObject, IDisposable
         if (!await _pluginService.RemovePluginAsync(plugin.Id))
         {
             menuItem.RefreshStatus();
-            RefreshSelectedPluginState(plugin);
+            NotifySelectedPluginCommands();
             return false;
         }
 
         menuItem.RefreshStatus();
         PersistPluginViewDisabled(plugin.Id);
 
-        if (ReferenceEquals(SelectedPlugin, plugin))
+        if (ReferenceEquals(SelectedMenuItem?.Plugin, plugin))
         {
-            SelectedPlugin = null;
+            SelectedMenuItem = null;
         }
 
         return true;
@@ -226,7 +204,7 @@ public sealed partial class PluginMenuViewModel : ObservableObject, IDisposable
         }
     }
 
-    partial void OnSelectedPluginChanged(IPlugin? value)
+    partial void OnSelectedMenuItemChanged(PluginMenuItemViewModel? value)
     {
         if (Volatile.Read(ref _isDisposed) != 0)
         {
@@ -235,39 +213,29 @@ public sealed partial class PluginMenuViewModel : ObservableObject, IDisposable
 
         if (value is not null)
         {
-            if (!_menuItemsById.TryGetValue(value.Id, out var menuItem))
+            var plugin = value.Plugin;
+            if (_pluginService.GetPluginStatus(plugin.Id) is null
+                && !_pluginService.AddPlugin(plugin))
             {
-                _logService.Error($"插件不在菜单中，无法选择：{value.Name}（{value.Id}）");
-                SelectedPlugin = null;
+                _logService.Error(
+                    $"无法重新添加插件：{value.Name}（{value.Id}）");
+                SelectedMenuItem = null;
                 return;
             }
 
-            if (_pluginService.GetPluginStatus(value.Id) is null
-                && !_pluginService.AddPlugin(value))
-            {
-                _logService.Error($"无法重新添加插件：{value.Name}（{value.Id}）");
-                SelectedPlugin = null;
-                return;
-            }
-
-            menuItem.RefreshStatus();
+            value.RefreshStatus();
             PersistPluginViewEnabled(value.Id);
+            NotifySelectedPluginCommands();
+        }
+        else
+        {
+            SelectedMenuItem = null;
+            NotifySelectedPluginCommands();
         }
 
-        RefreshSelectedPluginState(value);
         SelectedPluginChanged?.Invoke(
             this,
-            new PluginSelectionChangedEventArgs(value));
-    }
-
-    partial void OnCanStopSelectedPluginChanged(bool value)
-    {
-        StopSelectedPluginCommand.NotifyCanExecuteChanged();
-    }
-
-    partial void OnCanStartSelectedPluginChanged(bool value)
-    {
-        StartSelectedPluginCommand.NotifyCanExecuteChanged();
+            new PluginSelectionChangedEventArgs(value?.Plugin));
     }
 
     private void OnPluginStatusChanged(
@@ -333,52 +301,22 @@ public sealed partial class PluginMenuViewModel : ObservableObject, IDisposable
         PropertyChangedEventArgs eventArgs)
     {
         if (Volatile.Read(ref _isDisposed) != 0
-            || SelectedPlugin is null
             || sender is not PluginMenuItemViewModel menuItem
-            || !string.Equals(
-                menuItem.Id,
-                SelectedPlugin.Id,
-                StringComparison.OrdinalIgnoreCase))
+            || !ReferenceEquals(SelectedMenuItem, menuItem))
         {
             return;
         }
 
-        if (eventArgs.PropertyName is
-            nameof(PluginMenuItemViewModel.Status) or
-            nameof(PluginMenuItemViewModel.ErrorMessage))
+        if (eventArgs.PropertyName == nameof(PluginMenuItemViewModel.Status))
         {
-            RefreshSelectedPluginState(SelectedPlugin);
+            NotifySelectedPluginCommands();
         }
     }
 
-    private void RefreshSelectedPluginState(IPlugin? plugin)
+    private void NotifySelectedPluginCommands()
     {
-        if (plugin is null
-            || !_menuItemsById.TryGetValue(plugin.Id, out var menuItem))
-        {
-            SelectedPluginName = "暂无选中插件";
-            SelectedPluginStatus = null;
-            SelectedPluginStatusText = "未选择";
-            SelectedPluginError = null;
-            SelectedPluginErrorMessage = null;
-            CanStartSelectedPlugin = false;
-            CanStopSelectedPlugin = false;
-            return;
-        }
-
-        SelectedPluginName = menuItem.Name;
-        SelectedPluginStatus = menuItem.Status;
-        SelectedPluginStatusText = menuItem.StatusText;
-        SelectedPluginError = menuItem.ErrorMessage;
-        SelectedPluginErrorMessage = CreateErrorSummary(menuItem.ErrorMessage);
-        CanStartSelectedPlugin = menuItem.Status is
-            PluginStatus.Loaded or
-            PluginStatus.Stopped or
-            PluginStatus.Faulted;
-        CanStopSelectedPlugin = menuItem.Status is
-            PluginStatus.Loaded or
-            PluginStatus.Running or
-            PluginStatus.Faulted;
+        StartSelectedPluginCommand.NotifyCanExecuteChanged();
+        StopSelectedPluginCommand.NotifyCanExecuteChanged();
     }
 
     private void RefreshSelectedPluginStateFromService(IPlugin plugin)
@@ -418,14 +356,7 @@ public sealed partial class PluginMenuViewModel : ObservableObject, IDisposable
             menuItem.RefreshStatus();
         }
 
-        if (SelectedPlugin is not null
-            && string.Equals(
-                SelectedPlugin.Id,
-                plugin.Id,
-                StringComparison.OrdinalIgnoreCase))
-        {
-            RefreshSelectedPluginState(SelectedPlugin);
-        }
+        NotifySelectedPluginCommands();
     }
 
     private void LoadDisabledPluginIds()
@@ -479,21 +410,13 @@ public sealed partial class PluginMenuViewModel : ObservableObject, IDisposable
         }
     }
 
-    private static string? CreateErrorSummary(string? error)
-    {
-        return string.IsNullOrWhiteSpace(error)
-            ? null
-            : error
-                .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
-                .FirstOrDefault();
-    }
 }
 
 /// <summary>
 /// 描述插件菜单选择变化。
 /// </summary>
 /// <param name="plugin">新的选中插件；null 表示未选择。</param>
-public sealed class PluginSelectionChangedEventArgs(IPlugin? plugin) : EventArgs
+internal sealed class PluginSelectionChangedEventArgs(IPlugin? plugin) : EventArgs
 {
     /// <summary>获取新的选中插件。</summary>
     public IPlugin? Plugin { get; } = plugin;

@@ -34,7 +34,7 @@
 │     └─ 调用 IPlugin.CreateView()
 
 121MES.Contracts（宿主和插件共同引用的公共契约）
-└─ IPlugin、IPluginContext、IPluginService、日志和配置接口
+└─ IPlugin、IPluginContext、日志和配置接口
 ```
 
 启动顺序如下：
@@ -76,15 +76,17 @@
 └─ README.md
 ```
 
-当前解决方案共有五个项目：
+当前解决方案共有七个项目：
 
 | 项目 | 职责 | 主要内容 |
 | --- | --- | --- |
 | `121MES.App` | WPF 宿主 | 启动、插件发现与加载、菜单、内容区域、配置、日志、插件生命周期 |
-| `121MES.Contracts` | 公共契约 | `IPlugin`、`IPluginContext`、`IPluginService`、`ILogService`、`IConfigService` |
+| `121MES.Contracts` | 公共契约 | `IPlugin`、`IPluginContext`、`ILogService`、`IConfigService` |
 | `121MES.SamplePlugin` | 标准插件示例 | `ExamplePlugin`、`SamplePluginBase`、ViewModel、View、`plugin.json` |
 | `121MES.TestPlugins` | 测试插件集合 | 用于验证加载、启停、上下文、无界面插件和异常隔离的多个 `IPlugin` 实现 |
 | `121MES.Tests` | xUnit 测试 | 契约、插件加载安全、生命周期、菜单、上下文、配置和日志测试 |
+| `121.Plugins/02.Device/121MES.DevicePlugin` | 设备通讯技术插件 | PLC、Socket 兼容层及设备通讯基础设施 |
+| `tools/121MES.ConfigImporter` | 旧配置迁移工具 | 读取旧配置、生成新配置和迁移证据 |
 
 正式业务插件的源码统一放在 `121.Plugins/`，按领域分类：
 
@@ -99,14 +101,18 @@
 └─ 07.System/       # SettingsPlugin
 ```
 
-当前尚无正式业务插件项目，因此上述目录暂时只作为分类入口。不要把
-`121MES.SamplePlugin` 或 `121MES.TestPlugins` 移入 `121.Plugins` 充当业务插件。
+`02.Device` 已有技术兼容插件，但正式迁移业务插件仍未获准扩展。其余分类目录
+作为后续业务领域入口。不要把 `121MES.SamplePlugin` 或 `121MES.TestPlugins`
+移入 `121.Plugins` 充当业务插件。
 
 项目引用关系如下：
 
 ```text
 121MES.App
-└─ 121MES.Contracts
+├─ 121MES.Contracts
+├─ 121MES.SamplePlugin（仅构建和部署）
+├─ 121MES.TestPlugins（仅构建和部署）
+└─ 121MES.DevicePlugin（仅构建和部署）
 
 121MES.SamplePlugin
 └─ 121MES.Contracts
@@ -118,7 +124,12 @@
 ├─ 121MES.App
 ├─ 121MES.Contracts
 ├─ 121MES.SamplePlugin
-└─ 121MES.TestPlugins
+├─ 121MES.TestPlugins
+├─ 121MES.DevicePlugin
+└─ 121MES.ConfigImporter
+
+121MES.ConfigImporter
+└─ 121MES.App
 
 121.Plugins/<业务领域>/<正式插件>
 └─ 121MES.Contracts
@@ -750,7 +761,7 @@ Loaded -> Starting -> Running -> Stopping -> Stopped
 
 1. `AutoStart == true` 的插件，在主窗口显示后由宿主自动调用 `StartAsync`。
 2. `AutoStart == false` 的插件保持 `Loaded`，用户可以在主窗口点击“启动插件”
-   按钮，或由宿主代码调用 `IPluginService.StartPluginAsync(pluginId)`。
+   按钮，或由宿主内部代码调用 `IPluginService.StartPluginAsync(pluginId)`。
 
 主窗口顶部提供“启动插件”“停止插件”“移除界面”三个按钮，分别调用
 `StartPluginAsync`、`StopPluginAsync` 和 `RemovePluginAsync`。插件处于启动中、
@@ -1050,7 +1061,7 @@ dotnet test .\121MES.Tests\121MES.Tests.csproj --filter "FullyQualifiedName~Plug
 
 - [IPlugin.cs](121MES.Contracts/IPlugin.cs)
 - [IPluginContext.cs](121MES.Contracts/IPluginContext.cs)
-- [IPluginService.cs](121MES.Contracts/IPluginService.cs)
+- [IPluginService.cs](121MES.App/Services/IPluginService.cs)
 - [ExamplePlugin.cs](121MES.SamplePlugin/ExamplePlugin.cs)
 - [SamplePluginViewModel.cs](121MES.SamplePlugin/ViewModels/SamplePluginViewModel.cs)
 - [SamplePluginView.xaml](121MES.SamplePlugin/Views/SamplePluginView.xaml)

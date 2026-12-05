@@ -39,8 +39,7 @@
                              BorderThickness="0"
                              ItemsSource="{Binding PluginMenu.PluginItems}"
                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                             SelectedValue="{Binding PluginMenu.SelectedPlugin, Mode=TwoWay}"
-                             SelectedValuePath="Plugin">
+                             SelectedItem="{Binding PluginMenu.SelectedMenuItem, Mode=TwoWay}">
                         <ListBox.ItemContainerStyle>
                             <Style TargetType="{x:Type ListBoxItem}">
                                 <Setter Property="Margin" Value="0,2" />
@@ -105,7 +104,7 @@
                                    FontSize="20"
                                    FontWeight="SemiBold"
                                    Foreground="#17324D"
-                                   Text="{Binding PluginMenu.SelectedPluginName}" />
+                                   Text="{Binding PluginMenu.SelectedMenuItem.Name, TargetNullValue=暂无选中插件}" />
                         <StackPanel Margin="0,5,0,0"
                                     Orientation="Horizontal">
                             <TextBlock FontSize="13"
@@ -115,14 +114,14 @@
                                        FontSize="13"
                                        FontWeight="SemiBold"
                                        Foreground="#52677D"
-                                       Text="{Binding PluginMenu.SelectedPluginStatusText}" />
+                                   Text="{Binding PluginMenu.SelectedMenuItem.StatusText, TargetNullValue=未选择}" />
                         </StackPanel>
                         <TextBlock Margin="0,4,0,0"
                                    AutomationProperties.AutomationId="SelectedPluginError"
                                    MaxWidth="520"
                                    FontSize="12"
                                    Foreground="#B42318"
-                                   Text="{Binding PluginMenu.SelectedPluginErrorMessage}"
+                                   Text="{Binding PluginMenu.SelectedMenuItem.ErrorMessageSummary}"
                                    TextTrimming="CharacterEllipsis"
                                    TextWrapping="NoWrap" />
                     </StackPanel>
@@ -134,20 +133,17 @@
                                 AutomationProperties.AutomationId="StartSelectedPluginButton"
                                 Padding="14,6"
                                 Command="{Binding PluginMenu.StartSelectedPluginCommand}"
-                                Content="启动插件"
-                                IsEnabled="{Binding PluginMenu.CanStartSelectedPlugin}" />
+                                Content="启动插件" />
                         <Button Margin="0,0,8,0"
                                 AutomationProperties.AutomationId="StopSelectedPluginButton"
                                 Padding="14,6"
                                 Command="{Binding PluginMenu.StopSelectedPluginCommand}"
-                                Content="停止插件"
-                                IsEnabled="{Binding PluginMenu.CanStopSelectedPlugin}" />
+                                Content="停止插件" />
                         <Button Margin="0,0,8,0"
                                 AutomationProperties.AutomationId="RemoveSelectedPluginViewButton"
                                 Padding="14,6"
                                 Command="{Binding RemoveSelectedPluginViewCommand}"
-                                Content="移除界面"
-                                IsEnabled="{Binding CanRemoveSelectedPluginView}" />
+                                Content="移除界面" />
                         <TextBlock Margin="0,0,14,0"
                                    AutomationProperties.AutomationId="RuntimeStatusText"
                                    VerticalAlignment="Center"

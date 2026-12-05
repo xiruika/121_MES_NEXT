@@ -1,4 +1,5 @@
 using CommunityToolkit.Mvvm.ComponentModel;
+using Mes121.App.Services;
 using Mes121.Contracts;
 
 namespace Mes121.App.ViewModels;
@@ -6,7 +7,7 @@ namespace Mes121.App.ViewModels;
 /// <summary>
 /// 表示左侧插件菜单中的一个插件及其实时运行状态。
 /// </summary>
-public sealed partial class PluginMenuItemViewModel : ObservableObject, IDisposable
+internal sealed partial class PluginMenuItemViewModel : ObservableObject, IDisposable
 {
     private readonly IPluginService _pluginService;
     private int _isDisposed;
@@ -54,9 +55,21 @@ public sealed partial class PluginMenuItemViewModel : ObservableObject, IDisposa
     [ObservableProperty]
     private string? _errorMessage;
 
+    /// <summary>获取适合界面单行显示的错误摘要。</summary>
+    public string? ErrorMessageSummary => string.IsNullOrWhiteSpace(ErrorMessage)
+        ? null
+        : ErrorMessage
+            .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+            .FirstOrDefault();
+
     partial void OnStatusChanged(PluginStatus? value)
     {
         OnPropertyChanged(nameof(StatusText));
+    }
+
+    partial void OnErrorMessageChanged(string? value)
+    {
+        OnPropertyChanged(nameof(ErrorMessageSummary));
     }
 
     /// <summary>

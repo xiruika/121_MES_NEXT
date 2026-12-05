@@ -5,8 +5,10 @@ using System.Text;
 using System.Text.Json;
 using System.Xml;
 using System.Xml.Linq;
+using Mes121.App.Services;
+using Mes121.Contracts.Logging;
 
-namespace Mes121.App.Services;
+namespace Mes121.ConfigImporter;
 
 /// <summary>
 /// 描述一次旧 MES 配置读取或导入结果。
@@ -185,6 +187,104 @@ internal static class LegacyConfigImporter
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// 读取旧 MES 配置，并按显式白名单原子合并到新配置。
+    /// </summary>
+    internal static LegacyConfigImportResult Import(
+        string legacyConfigDirectory,
+        ConfigService configService,
+        ILogService logService,
+        bool overwriteExisting = false)
+    {
+        ArgumentNullException.ThrowIfNull(configService);
+        ArgumentNullException.ThrowIfNull(logService);
+
+        if (configService.ConfigDirectory.Length == 0)
+        {
+            var invalidConfigResult = new LegacyConfigImportResult();
+            AddImportError(
+                invalidConfigResult,
+                "导入旧配置失败：新配置目录无效。");
+            LogImportErrors(logService, invalidConfigResult);
+            return invalidConfigResult;
+        }
+
+        if (string.IsNullOrWhiteSpace(legacyConfigDirectory))
+        {
+            var missingPathResult = new LegacyConfigImportResult();
+            AddImportError(
+                missingPathResult,
+                "导入旧配置失败：旧配置目录不能为空。");
+            LogImportErrors(logService, missingPathResult);
+            return missingPathResult;
+        }
+
+        string resolvedLegacyDirectory;
+        try
+        {
+            resolvedLegacyDirectory = Path.GetFullPath(
+                legacyConfigDirectory);
+        }
+        catch (Exception exception)
+        {
+            var invalidPathResult = new LegacyConfigImportResult();
+            AddImportError(
+                invalidPathResult,
+                $"导入旧配置失败：旧配置目录“{legacyConfigDirectory}”无效。{exception.Message}");
+            LogImportErrors(logService, invalidPathResult);
+            return invalidPathResult;
+        }
+
+        var result = Read(resolvedLegacyDirectory);
+        if (!result.Succeeded)
+        {
+            LogImportErrors(logService, result);
+            return result;
+        }
+
+        if (!configService.SaveStrings(
+                result.Values,
+                overwriteExisting,
+                out var importedCount,
+                out var skippedCount))
+        {
+            AddImportError(
+                result,
+                $"导入旧配置失败：无法原子保存“{configService.ConfigFilePath}”。");
+            LogImportErrors(logService, result);
+            return result;
+        }
+
+        result.ImportedCount = importedCount;
+        result.SkippedCount += skippedCount;
+        result.Succeeded = true;
+
+        logService.Info(
+            $"旧配置导入完成：已写入 {importedCount} 项，"
+            + $"跳过 {result.SkippedCount} 项，"
+            + $"警告 {result.Warnings.Count} 条。");
+
+        return result;
+    }
+
+    private static void LogImportErrors(
+        ILogService logService,
+        LegacyConfigImportResult result)
+    {
+        foreach (var error in result.Errors)
+        {
+            logService.Error(error);
+        }
+    }
+
+    private static void AddImportError(
+        LegacyConfigImportResult result,
+        string message)
+    {
+        result.Succeeded = false;
+        result.Errors.Add(message);
     }
 
     private static void ReadSysParam(

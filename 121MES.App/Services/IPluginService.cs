@@ -1,9 +1,11 @@
-namespace Mes121.Contracts;
+using Mes121.Contracts;
+
+namespace Mes121.App.Services;
 
 /// <summary>
 /// 插件运行时状态。
 /// </summary>
-public enum PluginStatus
+internal enum PluginStatus
 {
     /// <summary>插件已加载，尚未启动。</summary>
     Loaded,
@@ -32,7 +34,7 @@ public enum PluginStatus
 /// <param name="oldStatus">变化前的状态。</param>
 /// <param name="newStatus">变化后的状态。</param>
 /// <param name="errorMessage">本次状态变化关联的失败信息。</param>
-public sealed class PluginStatusChangedEventArgs(
+internal sealed class PluginStatusChangedEventArgs(
     string pluginId,
     string pluginName,
     PluginStatus oldStatus,
@@ -60,7 +62,7 @@ public sealed class PluginStatusChangedEventArgs(
 /// <summary>
 /// 提供界面层所需的插件查询、生命周期和状态通知能力。
 /// </summary>
-public interface IPluginService
+internal interface IPluginService
 {
     /// <summary>
     /// 当插件运行状态发生实际变化时发生。

@@ -128,88 +128,52 @@ public sealed class ConfigService : IConfigService
     }
 
     /// <summary>
-    /// 只读解析旧 MES 配置，并按显式白名单合并到新 settings.json。
-    /// 默认不覆盖新配置中已经存在的键。
+    /// 将一组字符串配置原子合并到 settings.json。
     /// </summary>
-    /// <param name="legacyConfigDirectory">旧程序 SysConfig 目录。</param>
+    /// <param name="values">需要写入的配置。</param>
     /// <param name="overwriteExisting">是否覆盖新配置中已存在的键。</param>
-    internal LegacyConfigImportResult ImportLegacyConfiguration(
-        string legacyConfigDirectory,
-        bool overwriteExisting = false)
+    /// <param name="importedCount">实际写入的配置数量。</param>
+    /// <param name="skippedCount">因已存在且禁止覆盖而跳过的数量。</param>
+    /// <returns>配置成功保存或没有需要保存的项时返回 true。</returns>
+    public bool SaveStrings(
+        IReadOnlyDictionary<string, string> values,
+        bool overwriteExisting,
+        out int importedCount,
+        out int skippedCount)
     {
+        ArgumentNullException.ThrowIfNull(values);
+
+        importedCount = 0;
+        skippedCount = 0;
+
+        if (values.Any(item =>
+                string.IsNullOrWhiteSpace(item.Key)
+                || item.Value is null))
+        {
+            _logService.Error(
+                "批量保存配置失败：配置键和配置值均不能为空。");
+            return false;
+        }
+
         lock (_syncRoot)
         {
-            if (_configDirectory.Length == 0)
-            {
-                var invalidPathResult = new LegacyConfigImportResult();
-                AddImportError(
-                    invalidPathResult,
-                    "导入旧配置失败：新配置目录无效。");
-                LogImportErrors(invalidPathResult);
-                return invalidPathResult;
-            }
-
-            if (string.IsNullOrWhiteSpace(legacyConfigDirectory))
-            {
-                var missingPathResult = new LegacyConfigImportResult();
-                AddImportError(
-                    missingPathResult,
-                    "导入旧配置失败：旧配置目录不能为空。");
-                LogImportErrors(missingPathResult);
-                return missingPathResult;
-            }
-
-            string resolvedLegacyDirectory;
-            try
-            {
-                resolvedLegacyDirectory = Path.GetFullPath(
-                    legacyConfigDirectory);
-            }
-            catch (Exception exception)
-            {
-                var invalidLegacyPathResult = new LegacyConfigImportResult();
-                AddImportError(
-                    invalidLegacyPathResult,
-                    $"导入旧配置失败：旧配置目录“{legacyConfigDirectory}”无效。{exception.Message}");
-                LogImportErrors(invalidLegacyPathResult);
-                return invalidLegacyPathResult;
-            }
-
             if (!EnsureConfigDirectory())
             {
-                var directoryResult = new LegacyConfigImportResult();
-                AddImportError(
-                    directoryResult,
-                    $"导入旧配置失败：无法创建新配置目录“{_configDirectory}”。");
-                LogImportErrors(directoryResult);
-                return directoryResult;
-            }
-
-            var result = LegacyConfigImporter.Read(resolvedLegacyDirectory);
-            if (!result.Succeeded)
-            {
-                LogImportErrors(result);
-                return result;
+                return false;
             }
 
             if (!TryLoadConfiguration(out var configuration))
             {
-                AddImportError(
-                    result,
-                    $"导入旧配置失败：现有新配置文件“{_configFilePath}”无法读取或解析，未覆盖原文件。");
-                LogImportErrors(result);
-                return result;
+                return false;
             }
 
-            var importedCount = 0;
-            var skippedExistingCount = 0;
-            foreach (var item in result.Values.OrderBy(
+            foreach (var item in values.OrderBy(
                          item => item.Key,
                          StringComparer.Ordinal))
             {
                 if (!overwriteExisting && configuration.ContainsKey(item.Key))
                 {
-                    skippedExistingCount++;
+                    skippedCount++;
                     continue;
                 }
 
@@ -228,24 +192,14 @@ public sealed class ConfigService : IConfigService
                 }
                 catch (Exception exception)
                 {
-                    AddImportError(
-                        result,
-                        $"导入旧配置后保存“{_configFilePath}”失败：{exception.Message}");
-                    LogImportErrors(result);
-                    return result;
+                    _logService.Error(
+                        $"批量保存配置到“{_configFilePath}”失败。",
+                        exception);
+                    return false;
                 }
             }
 
-            result.ImportedCount = importedCount;
-            result.SkippedCount += skippedExistingCount;
-            result.Succeeded = true;
-
-            _logService.Info(
-                $"旧配置导入完成：已写入 {importedCount} 项，"
-                + $"跳过 {result.SkippedCount} 项，"
-                + $"警告 {result.Warnings.Count} 条。");
-
-            return result;
+            return true;
         }
     }
 
@@ -400,19 +354,4 @@ public sealed class ConfigService : IConfigService
         }
     }
 
-    private void LogImportErrors(LegacyConfigImportResult result)
-    {
-        foreach (var error in result.Errors)
-        {
-            _logService.Error(error);
-        }
-    }
-
-    private void AddImportError(
-        LegacyConfigImportResult result,
-        string message)
-    {
-        result.Succeeded = false;
-        result.Errors.Add(message);
-    }
 }

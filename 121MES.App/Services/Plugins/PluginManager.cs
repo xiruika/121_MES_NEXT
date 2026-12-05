@@ -1,5 +1,6 @@
 using System.IO;
 using System.Reflection;
+using Mes121.App.Services;
 using Mes121.Contracts;
 using Mes121.Contracts.Configuration;
 using Mes121.Contracts.Logging;
@@ -9,7 +10,7 @@ namespace Mes121.App.Services.Plugins;
 /// <summary>
 /// 协调插件发现、程序集加载、注册和生命周期管理。
 /// </summary>
-public sealed class PluginManager : IPluginService
+internal sealed class PluginManager : IPluginService
 {
     private readonly object _loadSyncRoot = new();
     private readonly ILogService _logService;

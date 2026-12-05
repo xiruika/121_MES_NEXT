@@ -74,6 +74,9 @@ public sealed class PlcPort : IAsyncDisposable
     /// <summary>
     /// 替换端口通讯单元并保留给定顺序。
     /// </summary>
+    /// <remarks>
+    /// 同一通讯单元实例应由一个端口独占，读写串行边界属于该端口。
+    /// </remarks>
     /// <param name="communicationUnits">按执行顺序排列的通讯单元。</param>
     public void ReplaceCommunicationUnits(
         IEnumerable<IPlcCommunicationUnit> communicationUnits)
@@ -110,6 +113,10 @@ public sealed class PlcPort : IAsyncDisposable
     /// <summary>
     /// 按旧端口行为将写回任务加入 FIFO 队列。
     /// </summary>
+    /// <remarks>
+    /// 写回仅在 ProcessCycleAsync 持有端口级 _portGate 时执行，
+    /// 因此与同一端口的 ExecuteAsync 串行。
+    /// </remarks>
     /// <param name="communicationUnit">执行写回的通讯单元。</param>
     /// <param name="result">需要写回的结果。</param>
     /// <param name="data">需要写回的数据。</param>
@@ -223,6 +230,8 @@ public sealed class PlcPort : IAsyncDisposable
                 units = _communicationUnits;
             }
 
+            // _portGate 覆盖本端口的 Execute 和随后 FIFO Write；
+            // 同一端口内通讯单元不会发生读写并发，不同端口使用独立 gate。
             // 保留旧 EndPort.Execute 的固定注册顺序。
             foreach (var unit in units)
             {

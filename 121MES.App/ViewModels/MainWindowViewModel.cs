@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Mes121.App.Services;
 using Mes121.Contracts;
 using Mes121.Contracts.Configuration;
 using Mes121.Contracts.Logging;
@@ -9,7 +10,7 @@ namespace Mes121.App.ViewModels;
 /// <summary>
 /// 协调主窗口的插件菜单、插件内容区域和少量窗口状态。
 /// </summary>
-public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
+internal sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 {
     private readonly ILogService _logService;
     private int _isDisposed;
@@ -46,14 +47,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private string _status = "运行中";
 
-    /// <summary>获取或设置主界面是否处于运行状态。</summary>
-    [ObservableProperty]
-    private bool _isRunning = true;
-
-    /// <summary>获取当前选中插件界面是否允许移除。</summary>
-    [ObservableProperty]
-    private bool _canRemoveSelectedPluginView;
-
     /// <summary>获取插件菜单 ViewModel。</summary>
     public PluginMenuViewModel PluginMenu { get; }
 
@@ -66,7 +59,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [RelayCommand(CanExecute = nameof(CanRemoveSelectedPluginView))]
     private async Task RemoveSelectedPluginViewAsync()
     {
-        var plugin = PluginMenu.SelectedPlugin;
+        var plugin = PluginMenu.SelectedMenuItem?.Plugin;
         if (plugin is null || !PluginContent.Contains(plugin))
         {
             return;
@@ -74,12 +67,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
         if (!await PluginMenu.DeactivateSelectedPluginAsync(plugin))
         {
-            UpdateCanRemoveSelectedPluginView();
+            RemoveSelectedPluginViewCommand.NotifyCanExecuteChanged();
             return;
         }
 
         PluginContent.RemovePlugin(plugin);
-        UpdateCanRemoveSelectedPluginView();
+        RemoveSelectedPluginViewCommand.NotifyCanExecuteChanged();
     }
 
     /// <summary>
@@ -88,8 +81,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void ToggleStatus()
     {
-        IsRunning = !IsRunning;
-        Status = IsRunning ? "运行中" : "已停止";
+        Status = Status == "运行中" ? "已停止" : "运行中";
         _logService.Info($"系统状态已切换为：{Status}");
     }
 
@@ -107,11 +99,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         PluginMenu.Dispose();
     }
 
-    partial void OnCanRemoveSelectedPluginViewChanged(bool value)
-    {
-        RemoveSelectedPluginViewCommand.NotifyCanExecuteChanged();
-    }
-
     private void OnSelectedPluginChanged(
         object? sender,
         PluginSelectionChangedEventArgs eventArgs)
@@ -122,12 +109,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
 
         PluginContent.ShowPlugin(eventArgs.Plugin);
-        UpdateCanRemoveSelectedPluginView();
+        RemoveSelectedPluginViewCommand.NotifyCanExecuteChanged();
     }
 
-    private void UpdateCanRemoveSelectedPluginView()
+    private bool CanRemoveSelectedPluginView()
     {
-        CanRemoveSelectedPluginView =
-            PluginContent.Contains(PluginMenu.SelectedPlugin);
+        return PluginContent.Contains(PluginMenu.SelectedMenuItem?.Plugin);
     }
 }

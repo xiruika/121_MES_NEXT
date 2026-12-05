@@ -1,4 +1,3 @@
-using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -11,7 +10,7 @@ namespace Mes121.App.ViewModels;
 /// <summary>
 /// 管理插件视图的创建、缓存、选择和移除。
 /// </summary>
-public sealed partial class PluginContentViewModel : ObservableObject
+internal sealed partial class PluginContentViewModel : ObservableObject
 {
     private readonly ILogService _logService;
     private readonly Dictionary<string, PluginContentViewItem> _contentsById =
@@ -26,15 +25,13 @@ public sealed partial class PluginContentViewModel : ObservableObject
         _logService = logService ?? throw new ArgumentNullException(nameof(logService));
     }
 
-    /// <summary>获取已创建的插件视图。</summary>
-    public ObservableCollection<PluginContentViewItem> PluginContents { get; } = [];
+    /// <summary>获取当前已缓存插件视图的快照。</summary>
+    internal IReadOnlyCollection<PluginContentViewItem> PluginContents =>
+        _contentsById.Values.ToArray();
 
     /// <summary>获取当前显示的插件视图。</summary>
     [ObservableProperty]
     private PluginContentViewItem? _selectedContent;
-
-    /// <summary>获取是否存在已创建的插件视图。</summary>
-    public bool HasPluginContents => PluginContents.Count > 0;
 
     /// <summary>获取是否存在当前显示的插件视图。</summary>
     public bool HasSelectedContent => SelectedContent is not null;
@@ -56,8 +53,6 @@ public sealed partial class PluginContentViewModel : ObservableObject
         {
             contentItem = CreateContentItem(plugin);
             _contentsById.Add(plugin.Id, contentItem);
-            PluginContents.Add(contentItem);
-            OnPropertyChanged(nameof(HasPluginContents));
         }
 
         SelectedContent = contentItem;
@@ -88,9 +83,6 @@ public sealed partial class PluginContentViewModel : ObservableObject
         {
             return false;
         }
-
-        PluginContents.Remove(contentItem);
-        OnPropertyChanged(nameof(HasPluginContents));
 
         if (ReferenceEquals(SelectedContent, contentItem))
         {

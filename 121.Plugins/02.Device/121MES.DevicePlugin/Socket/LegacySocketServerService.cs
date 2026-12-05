@@ -37,6 +37,7 @@ public sealed class LegacySocketServerService : IAsyncDisposable
     private string?[] _clientAddresses = [];
     private int _isRunning;
     private int _disposeRequested;
+    private bool _binaryFormatterLeaseHeld;
 
     /// <summary>
     /// 初始化旧 Socket 服务端封装。
@@ -97,6 +98,11 @@ public sealed class LegacySocketServerService : IAsyncDisposable
                 return true;
             }
 
+            if (!ValidateLegacyReflectionDependencies())
+            {
+                return false;
+            }
+
             if (!EnableLegacyBinaryFormatter(options))
             {
                 return false;
@@ -106,6 +112,7 @@ public sealed class LegacySocketServerService : IAsyncDisposable
                     options,
                     cancellationToken)
                 .ConfigureAwait(false);
+            ValidateLegacyServerInstanceReflection(server);
             cancellationToken.ThrowIfCancellationRequested();
 
             _server = server;
@@ -114,9 +121,7 @@ public sealed class LegacySocketServerService : IAsyncDisposable
             _clientAddresses = new string?[options.MaxClientNum];
 
             Volatile.Write(ref _isRunning, 1);
-            _monitorCancellation =
-                CancellationTokenSource.CreateLinkedTokenSource(
-                    cancellationToken);
+            _monitorCancellation = new CancellationTokenSource();
             _monitorTask = MonitorClientsAsync(
                 server,
                 options.ClientStatePollInterval,
@@ -135,6 +140,7 @@ public sealed class LegacySocketServerService : IAsyncDisposable
                 await CleanupServerAsync(server).ConfigureAwait(false);
             }
 
+            ReleaseLegacyBinaryFormatter();
             throw;
         }
         catch (Exception exception)
@@ -144,6 +150,7 @@ public sealed class LegacySocketServerService : IAsyncDisposable
                 await CleanupServerAsync(server).ConfigureAwait(false);
             }
 
+            ReleaseLegacyBinaryFormatter();
             SafeLogError("Socket 服务端启动失败。", exception);
             return false;
         }
@@ -162,10 +169,12 @@ public sealed class LegacySocketServerService : IAsyncDisposable
         await _lifecycleGate.WaitAsync(cancellationToken)
             .ConfigureAwait(false);
 
+        CancellationTokenSource? monitorCancellation = null;
+
         try
         {
             var server = _server;
-            var monitorCancellation = _monitorCancellation;
+            monitorCancellation = _monitorCancellation;
             var monitorTask = _monitorTask;
 
             if (server is null
@@ -183,7 +192,17 @@ public sealed class LegacySocketServerService : IAsyncDisposable
 
             if (monitorCancellation is not null)
             {
-                await monitorCancellation.CancelAsync().ConfigureAwait(false);
+                try
+                {
+                    await monitorCancellation.CancelAsync()
+                        .ConfigureAwait(false);
+                }
+                catch (Exception exception)
+                {
+                    SafeLogError(
+                        "取消 Socket 客户端状态监控异常。",
+                        exception);
+                }
             }
 
             if (monitorTask is not null)
@@ -220,21 +239,21 @@ public sealed class LegacySocketServerService : IAsyncDisposable
                 finally
                 {
                     ForceCloseLegacyResources(server);
+                    DetachServerEvents(server);
                 }
-
-                DetachServerEvents(server);
             }
 
-            monitorCancellation?.Dispose();
             PublishDisconnectedEvents(disconnectedEvents);
-            _options = null;
-            _clientStates = [];
-            _clientAddresses = [];
 
             SafeLogInfo("Socket 服务端已停止。");
         }
         finally
         {
+            monitorCancellation?.Dispose();
+            _options = null;
+            _clientStates = [];
+            _clientAddresses = [];
+            ReleaseLegacyBinaryFormatter();
             _lifecycleGate.Release();
         }
     }
@@ -295,8 +314,17 @@ public sealed class LegacySocketServerService : IAsyncDisposable
             return;
         }
 
-        await StopAsync(CancellationToken.None).ConfigureAwait(false);
-        _lifecycleGate.Dispose();
+        try
+        {
+            await StopAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+        finally
+        {
+            ClientConnectionChanged = null;
+            DataReceived = null;
+            MessageReceived = null;
+            _lifecycleGate.Dispose();
+        }
     }
 
     private bool EnableLegacyBinaryFormatter(SocketServerOptions options)
@@ -309,10 +337,11 @@ public sealed class LegacySocketServerService : IAsyncDisposable
             return false;
         }
 
-        var wasEnabled = LegacyBinaryFormatterCompatibility.IsEnabled;
-        LegacyBinaryFormatterCompatibility.Enable();
+        var enabledByLease =
+            LegacyBinaryFormatterCompatibility.Acquire();
+        _binaryFormatterLeaseHeld = true;
 
-        if (!wasEnabled)
+        if (enabledByLease)
         {
             SafeLogAlarm(
                 "已显式启用旧 Socket BinaryFormatter 线格式。"
@@ -321,6 +350,103 @@ public sealed class LegacySocketServerService : IAsyncDisposable
         }
 
         return true;
+    }
+
+    private bool ValidateLegacyReflectionDependencies()
+    {
+        if (ClientArrayField is null)
+        {
+            SafeLogError(
+                "旧 MYSocket.SocketServer.ClientArr 私有字段不存在，"
+                + "拒绝启动 Socket 服务端。");
+            return false;
+        }
+
+        if (!ClientArrayField.FieldType.IsArray)
+        {
+            SafeLogError(
+                "旧 MYSocket.SocketServer.ClientArr 字段类型不是数组，"
+                + $"实际类型为 {ClientArrayField.FieldType.FullName}，"
+                + "拒绝启动 Socket 服务端。");
+            return false;
+        }
+
+        var clientElementType =
+            ClientArrayField.FieldType.GetElementType();
+        if (clientElementType is null
+            || !typeof(SocketClient).IsAssignableFrom(clientElementType))
+        {
+            SafeLogError(
+                "旧 MYSocket.SocketServer.ClientArr 数组元素类型无效，"
+                + $"实际类型为 {clientElementType?.FullName ?? "未知"}，"
+                + "拒绝启动 Socket 服务端。");
+            return false;
+        }
+
+        if (ServerSocketField is null)
+        {
+            SafeLogError(
+                "旧 MYSocket.SocketServer.Server 私有字段不存在，"
+                + "拒绝启动 Socket 服务端。");
+            return false;
+        }
+
+        if (!typeof(global::System.Net.Sockets.Socket)
+                .IsAssignableFrom(ServerSocketField.FieldType))
+        {
+            SafeLogError(
+                "旧 MYSocket.SocketServer.Server 字段类型不是 Socket，"
+                + $"实际类型为 {ServerSocketField.FieldType.FullName}，"
+                + "拒绝启动 Socket 服务端。");
+            return false;
+        }
+
+        return true;
+    }
+
+    private void ValidateLegacyServerInstanceReflection(
+        SocketServer server)
+    {
+        if (ClientArrayField?.GetValue(server) is not Array)
+        {
+            throw new InvalidOperationException(
+                "旧 MYSocket.SocketServer.ClientArr 运行实例不可用，"
+                + "Socket 服务端启动已回滚。");
+        }
+
+        if (ServerSocketField?.GetValue(server)
+            is not global::System.Net.Sockets.Socket)
+        {
+            throw new InvalidOperationException(
+                "旧 MYSocket.SocketServer.Server 运行实例不可用，"
+                + "Socket 服务端启动已回滚。");
+        }
+    }
+
+    private void ReleaseLegacyBinaryFormatter()
+    {
+        if (!_binaryFormatterLeaseHeld)
+        {
+            return;
+        }
+
+        _binaryFormatterLeaseHeld = false;
+
+        try
+        {
+            if (LegacyBinaryFormatterCompatibility.Release())
+            {
+                SafeLogInfo(
+                    "旧 Socket 服务已停止，已关闭由 DevicePlugin "
+                    + "启用的 BinaryFormatter 兼容开关。");
+            }
+        }
+        catch (Exception exception)
+        {
+            SafeLogError(
+                "恢复 Socket BinaryFormatter 兼容开关异常。",
+                exception);
+        }
     }
 
     private async Task MonitorClientsAsync(

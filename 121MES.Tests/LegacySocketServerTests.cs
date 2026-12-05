@@ -1,6 +1,7 @@
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
+using System.Reflection;
 using System.Runtime.Loader;
 using Mes121.App.Services.Plugins;
 using Mes121.Contracts;
@@ -11,6 +12,7 @@ using DevicePluginType = Mes121.DevicePlugin.DevicePlugin;
 
 namespace Mes121.Tests;
 
+[Collection("LegacySocketCompatibility")]
 public sealed class LegacySocketServerTests
 {
     [Fact]
@@ -211,6 +213,165 @@ public sealed class LegacySocketServerTests
     }
 
     [Fact]
+    public async Task StartCancellationAfterSuccess_DoesNotStopClientMonitoring()
+    {
+        var port = GetAvailablePort();
+        var log = new RecordingLogService();
+        await using var service = new LegacySocketServerService(log);
+        using var startupCancellation = new CancellationTokenSource();
+        var connected = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+
+        service.ClientConnectionChanged += (_, eventArgs) =>
+        {
+            if (eventArgs.IsConnected)
+            {
+                connected.TrySetResult();
+            }
+        };
+
+        Assert.True(await service.StartAsync(
+            CreateOptions(port),
+            startupCancellation.Token));
+
+        await startupCancellation.CancelAsync();
+
+        using var client = new TcpClient();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await client.ConnectAsync(
+            IPAddress.Loopback,
+            port,
+            timeout.Token);
+        await connected.Task.WaitAsync(timeout.Token);
+
+        Assert.True(service.IsRunning);
+
+        await service.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task Stop_WaitsForClientMonitoringTaskToComplete()
+    {
+        var port = GetAvailablePort();
+        var log = new RecordingLogService();
+        await using var service = new LegacySocketServerService(log);
+
+        Assert.True(await service.StartAsync(
+            CreateOptions(port),
+            CancellationToken.None));
+
+        var monitorField = typeof(LegacySocketServerService).GetField(
+            "_monitorTask",
+            BindingFlags.Instance | BindingFlags.NonPublic);
+        var monitorTask = Assert.IsAssignableFrom<Task>(
+            monitorField?.GetValue(service));
+        Assert.False(monitorTask.IsCompleted);
+
+        await service.StopAsync(CancellationToken.None);
+
+        Assert.True(monitorTask.IsCompleted);
+        Assert.True(monitorTask.IsCompletedSuccessfully);
+    }
+
+    [Fact]
+    public async Task StartAndStop_ReleaseBinaryFormatterCompatibilitySwitch()
+    {
+        var switchWasEnabled = LegacyBinaryFormatterCompatibility.IsEnabled;
+        var port = GetAvailablePort();
+        var log = new RecordingLogService();
+        await using var service = new LegacySocketServerService(log);
+
+        Assert.True(await service.StartAsync(
+            CreateOptions(port),
+            CancellationToken.None));
+        Assert.True(LegacyBinaryFormatterCompatibility.IsEnabled);
+
+        await service.StopAsync(CancellationToken.None);
+
+        Assert.Equal(
+            switchWasEnabled,
+            LegacyBinaryFormatterCompatibility.IsEnabled);
+    }
+
+    [Fact]
+    public async Task MultipleServers_KeepCompatibilityUntilLastServerStops()
+    {
+        var switchWasEnabled = LegacyBinaryFormatterCompatibility.IsEnabled;
+        var log = new RecordingLogService();
+        await using var first = new LegacySocketServerService(log);
+        await using var second = new LegacySocketServerService(log);
+
+        Assert.True(await first.StartAsync(
+            CreateOptions(GetAvailablePort()),
+            CancellationToken.None));
+        Assert.True(await second.StartAsync(
+            CreateOptions(GetAvailablePort()),
+            CancellationToken.None));
+
+        await first.StopAsync(CancellationToken.None);
+        Assert.True(LegacyBinaryFormatterCompatibility.IsEnabled);
+
+        await second.StopAsync(CancellationToken.None);
+        Assert.Equal(
+            switchWasEnabled,
+            LegacyBinaryFormatterCompatibility.IsEnabled);
+    }
+
+    [Fact]
+    public async Task Start_WhenCompatibilityIsDisabled_RejectsWithoutChangingSwitch()
+    {
+        var switchWasEnabled = LegacyBinaryFormatterCompatibility.IsEnabled;
+        var options = CreateOptions(GetAvailablePort());
+        var incompatibleOptions = new SocketServerOptions
+        {
+            ListenIp = options.ListenIp,
+            Port = options.Port,
+            MaxClientNum = options.MaxClientNum,
+            ClientStatePollInterval = options.ClientStatePollInterval,
+            EnableUnsafeBinaryFormatterSerialization = false
+        };
+        var log = new RecordingLogService();
+        await using var service = new LegacySocketServerService(log);
+
+        Assert.False(await service.StartAsync(
+            incompatibleOptions,
+            CancellationToken.None));
+
+        Assert.False(service.IsRunning);
+        Assert.Equal(
+            switchWasEnabled,
+            LegacyBinaryFormatterCompatibility.IsEnabled);
+        Assert.Contains(
+            log.ErrorMessages,
+            message => message.Contains(
+                "BinaryFormatter",
+                StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Dispose_ClearsServiceEventHandlers()
+    {
+        var log = new RecordingLogService();
+        var service = new LegacySocketServerService(log);
+
+        service.ClientConnectionChanged += (_, _) => { };
+        service.DataReceived += (_, _) => { };
+        service.MessageReceived += (_, _) => { };
+
+        await service.DisposeAsync();
+
+        Assert.Null(
+            GetEventField(nameof(service.ClientConnectionChanged))
+                .GetValue(service));
+        Assert.Null(
+            GetEventField(nameof(service.DataReceived))
+                .GetValue(service));
+        Assert.Null(
+            GetEventField(nameof(service.MessageReceived))
+                .GetValue(service));
+    }
+
+    [Fact]
     public async Task DevicePluginLifecycle_StopsSocketServer()
     {
         var port = GetAvailablePort();
@@ -357,6 +518,13 @@ public sealed class LegacySocketServerTests
             listener.Stop();
         }
     }
+
+    private static FieldInfo GetEventField(string eventName)
+        => typeof(LegacySocketServerService).GetField(
+                eventName,
+                BindingFlags.Instance | BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException(
+                $"找不到事件字段 {eventName}。");
 
     private static async Task<byte[]> ReadExactlyAsync(
         NetworkStream stream,

@@ -5,7 +5,7 @@ namespace Mes121.App.ViewModels;
 /// <summary>
 /// 表示 ContentControl 工作区中的一个插件界面。
 /// </summary>
-public sealed class PluginContentViewItem
+internal sealed class PluginContentViewItem
 {
     /// <summary>
     /// 创建插件界面条目。

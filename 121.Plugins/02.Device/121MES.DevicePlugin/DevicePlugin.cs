@@ -147,12 +147,57 @@ public sealed class DevicePlugin : IPlugin
                 portManager = _portManager;
             }
 
-            await portManager.StartAsync(cancellationToken)
-                .ConfigureAwait(false);
+            var plcPortCount = portManager.GetStates().Count;
 
-            _pluginContext?.LogInfo(
-                "设备通讯插件已启动；PLC 连接底座就绪，"
-                + "Socket 服务端按配置启动。");
+            try
+            {
+                if (plcPortCount == 0)
+                {
+                    LogInfo(
+                        "设备通讯插件启动：未注册 PLC 端口，"
+                        + "跳过 PLC 连接和轮询启动。");
+                }
+                else
+                {
+                    await portManager.StartAsync(cancellationToken)
+                        .ConfigureAwait(false);
+                }
+
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+            catch
+            {
+                var cleanupFailures = await StopServicesAsync()
+                    .ConfigureAwait(false);
+
+                if (cleanupFailures.Count == 0)
+                {
+                    LogInfo(
+                        "设备通讯插件启动失败，已清理 PLC 和 Socket 资源。");
+                }
+                else
+                {
+                    LogError(
+                        "设备通讯插件启动失败，且部分资源清理未完成。",
+                        new AggregateException(
+                            "设备通讯插件启动失败后的资源清理未完成。",
+                            cleanupFailures));
+                }
+
+                throw;
+            }
+
+            var socketRunning =
+                GetExistingSocketServerService()?.IsRunning == true;
+
+            LogInfo(
+                plcPortCount == 0
+                    ? "设备通讯插件已启动；PLC 未启动，未注册端口。"
+                    : $"设备通讯插件已启动；PLC 端口数：{plcPortCount}。");
+            LogInfo(
+                socketRunning
+                    ? "设备通讯插件启动完成；Socket 服务端保持运行。"
+                    : "设备通讯插件启动完成；Socket 服务端未配置或未启动。");
         }
         finally
         {
@@ -167,31 +212,17 @@ public sealed class DevicePlugin : IPlugin
 
         try
         {
-            PlcPortManager? portManager;
-            LegacySocketServerService? socketServerService;
-
-            lock (_stateSyncRoot)
-            {
-                portManager = _portManager;
-                socketServerService = _socketServerService;
-            }
-
-            if (portManager is null && socketServerService is null)
-            {
-                return;
-            }
-
-            var portStopTask = portManager?.StopAsync(
-                    CancellationToken.None)
-                ?? Task.CompletedTask;
-            var socketStopTask = socketServerService?.StopAsync(
-                    CancellationToken.None)
-                ?? Task.CompletedTask;
-
-            await Task.WhenAll(portStopTask, socketStopTask)
+            var stopFailures = await StopServicesAsync()
                 .ConfigureAwait(false);
 
-            _pluginContext?.LogInfo("设备通讯插件已停止。");
+            if (stopFailures.Count > 0)
+            {
+                throw new AggregateException(
+                    "设备通讯插件停止未完成。",
+                    stopFailures);
+            }
+
+            LogInfo("设备通讯插件已停止。");
         }
         finally
         {
@@ -211,6 +242,93 @@ public sealed class DevicePlugin : IPlugin
             _socketServerService ??=
                 new LegacySocketServerService(_plcLogService);
             return _socketServerService;
+        }
+    }
+
+    private LegacySocketServerService? GetExistingSocketServerService()
+    {
+        lock (_stateSyncRoot)
+        {
+            return _socketServerService;
+        }
+    }
+
+    private async Task<IReadOnlyList<Exception>> StopServicesAsync()
+    {
+        PlcPortManager? portManager;
+        LegacySocketServerService? socketServerService;
+
+        lock (_stateSyncRoot)
+        {
+            portManager = _portManager;
+            socketServerService = _socketServerService;
+        }
+
+        var stopTasks = new List<Task<Exception?>>(2);
+
+        if (portManager is not null)
+        {
+            stopTasks.Add(
+                StopServiceSafelyAsync(
+                    "PLC 端口管理器",
+                    () => portManager.StopAsync(CancellationToken.None)));
+        }
+
+        if (socketServerService is not null)
+        {
+            stopTasks.Add(
+                StopServiceSafelyAsync(
+                    "Socket 服务端",
+                    () => socketServerService.StopAsync(
+                        CancellationToken.None)));
+        }
+
+        if (stopTasks.Count == 0)
+        {
+            return [];
+        }
+
+        var results = await Task.WhenAll(stopTasks).ConfigureAwait(false);
+        return results
+            .OfType<Exception>()
+            .ToArray();
+    }
+
+    private async Task<Exception?> StopServiceSafelyAsync(
+        string serviceName,
+        Func<Task> stopAction)
+    {
+        try
+        {
+            await stopAction().ConfigureAwait(false);
+            return null;
+        }
+        catch (Exception exception)
+        {
+            LogError($"{serviceName}停止失败。", exception);
+            return exception;
+        }
+    }
+
+    private void LogInfo(string message)
+    {
+        try
+        {
+            _plcLogService.Info(message);
+        }
+        catch
+        {
+        }
+    }
+
+    private void LogError(string message, Exception exception)
+    {
+        try
+        {
+            _plcLogService.Error(message, exception);
+        }
+        catch
+        {
         }
     }
 }

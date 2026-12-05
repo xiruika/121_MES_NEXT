@@ -111,10 +111,13 @@ public sealed class PlcPortManager : IAsyncDisposable
         await _lifecycleGate.WaitAsync(cancellationToken)
             .ConfigureAwait(false);
 
-        PlcPort[] ports;
-
         try
         {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            PlcPort[] ports;
+            CancellationTokenSource runCancellation;
+
             lock (_portsSyncRoot)
             {
                 if (_runCancellation is not null)
@@ -123,35 +126,66 @@ public sealed class PlcPortManager : IAsyncDisposable
                 }
 
                 ports = _ports.Values.ToArray();
-                _runCancellation =
-                    CancellationTokenSource.CreateLinkedTokenSource(
-                        cancellationToken);
+                runCancellation = new CancellationTokenSource();
+                _runCancellation = runCancellation;
+                _runTasks = [];
             }
+
+            Task[] runTasks = [];
 
             try
             {
-                await Task.WhenAll(
+                var connectionResults = await Task.WhenAll(
                         ports.Select(
                             port => port.ConnectAsync(
-                                _runCancellation.Token)))
+                                cancellationToken)))
                     .ConfigureAwait(false);
+
+                cancellationToken.ThrowIfCancellationRequested();
+
+                var failedPortNames = ports
+                    .Where(
+                        (_, index) => !connectionResults[index])
+                    .Select(port => port.Name)
+                    .ToArray();
+
+                if (failedPortNames.Length > 0)
+                {
+                    throw new InvalidOperationException(
+                        "PLC 端口连接失败："
+                        + string.Join(", ", failedPortNames));
+                }
+
+                var token = runCancellation.Token;
+                runTasks = ports
+                    .Select(port => RunPortAsync(port, token))
+                    .ToArray();
+
+                lock (_portsSyncRoot)
+                {
+                    if (!ReferenceEquals(
+                            _runCancellation,
+                            runCancellation))
+                    {
+                        throw new InvalidOperationException(
+                            "PLC 端口管理器运行状态已被意外修改。");
+                    }
+
+                    _runTasks = runTasks;
+                }
+
+                SafeLogInfo(
+                    $"PLC 连接底座已启动，端口数：{ports.Length}。");
             }
             catch
             {
-                _runCancellation.Cancel();
-                await DisconnectPortsAsync(ports).ConfigureAwait(false);
-                _runCancellation.Dispose();
-                _runCancellation = null;
+                await RollbackStartAsync(
+                        runCancellation,
+                        runTasks,
+                        ports)
+                    .ConfigureAwait(false);
                 throw;
             }
-
-            var token = _runCancellation.Token;
-            _runTasks = ports
-                .Select(port => RunPortAsync(port, token))
-                .ToArray();
-
-            SafeLogInfo(
-                $"PLC 连接底座已启动，端口数：{ports.Length}。");
         }
         finally
         {
@@ -186,10 +220,9 @@ public sealed class PlcPortManager : IAsyncDisposable
                 return;
             }
 
-            await runCancellation.CancelAsync().ConfigureAwait(false);
-
             try
             {
+                await runCancellation.CancelAsync().ConfigureAwait(false);
                 await Task.WhenAll(runTasks).ConfigureAwait(false);
             }
             finally
@@ -311,6 +344,48 @@ public sealed class PlcPortManager : IAsyncDisposable
         }
 
         _lifecycleGate.Dispose();
+    }
+
+    private async Task RollbackStartAsync(
+        CancellationTokenSource runCancellation,
+        Task[] runTasks,
+        IReadOnlyList<PlcPort> ports)
+    {
+        try
+        {
+            await runCancellation.CancelAsync().ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            SafeLogError("取消 PLC 启动过程异常。", exception);
+        }
+
+        if (runTasks.Length > 0)
+        {
+            try
+            {
+                await Task.WhenAll(runTasks).ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                SafeLogError("等待 PLC 启动回滚任务异常。", exception);
+            }
+        }
+
+        await DisconnectPortsAsync(ports).ConfigureAwait(false);
+
+        lock (_portsSyncRoot)
+        {
+            if (ReferenceEquals(
+                    _runCancellation,
+                    runCancellation))
+            {
+                _runCancellation = null;
+                _runTasks = [];
+            }
+        }
+
+        runCancellation.Dispose();
     }
 
     private async Task RunPortAsync(

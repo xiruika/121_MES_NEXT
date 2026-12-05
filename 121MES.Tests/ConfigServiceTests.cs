@@ -2,6 +2,7 @@ using System.IO;
 using System.Text;
 using System.Text.Json;
 using Mes121.App.Services;
+using Mes121.ConfigImporter;
 using Mes121.Contracts.Logging;
 using Xunit;
 
@@ -240,11 +241,14 @@ public sealed class ConfigServiceTests
                 """,
                 new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
 
+            var logService = new TestLogService();
             var configService = new ConfigService(
-                new TestLogService(),
+                logService,
                 configDirectory);
-            var result = configService.ImportLegacyConfiguration(
-                legacyConfigDirectory);
+            var result = LegacyConfigImporter.Import(
+                legacyConfigDirectory,
+                configService,
+                logService);
 
             Assert.True(
                 result.Succeeded,
@@ -295,8 +299,10 @@ public sealed class ConfigServiceTests
                     File.ReadAllBytes,
                     StringComparer.Ordinal);
 
-            var result = configService.ImportLegacyConfiguration(
-                legacyConfigRoot);
+            var result = LegacyConfigImporter.Import(
+                legacyConfigRoot,
+                configService,
+                logService);
 
             Assert.True(
                 result.Succeeded,
@@ -437,23 +443,28 @@ public sealed class ConfigServiceTests
 
         try
         {
+            var logService = new TestLogService();
             var configService = new ConfigService(
-                new TestLogService(),
+                logService,
                 configDirectory);
             Assert.True(configService.SaveString(
                 "MesParam.MachineNo",
                 "NEW-SYSTEM-MACHINE"));
 
-            var skippedResult = configService.ImportLegacyConfiguration(
-                GetLegacyConfigRoot());
+            var skippedResult = LegacyConfigImporter.Import(
+                GetLegacyConfigRoot(),
+                configService,
+                logService);
             Assert.True(skippedResult.Succeeded);
             Assert.Equal(
                 "NEW-SYSTEM-MACHINE",
                 configService.GetString("MesParam.MachineNo", ""));
             Assert.True(skippedResult.SkippedCount > 0);
 
-            var overwriteResult = configService.ImportLegacyConfiguration(
+            var overwriteResult = LegacyConfigImporter.Import(
                 GetLegacyConfigRoot(),
+                configService,
+                logService,
                 overwriteExisting: true);
             Assert.True(overwriteResult.Succeeded);
             Assert.Equal(
@@ -492,11 +503,14 @@ public sealed class ConfigServiceTests
                 remainingLines,
                 new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
 
+            var logService = new TestLogService();
             var configService = new ConfigService(
-                new TestLogService(),
+                logService,
                 configDirectory);
-            var result = configService.ImportLegacyConfiguration(
-                legacyConfigDirectory);
+            var result = LegacyConfigImporter.Import(
+                legacyConfigDirectory,
+                configService,
+                logService);
 
             Assert.True(result.Succeeded);
             Assert.Contains(
@@ -536,8 +550,10 @@ public sealed class ConfigServiceTests
             var configService = new ConfigService(
                 logService,
                 configDirectory);
-            var result = configService.ImportLegacyConfiguration(
-                legacyConfigDirectory);
+            var result = LegacyConfigImporter.Import(
+                legacyConfigDirectory,
+                configService,
+                logService);
 
             Assert.False(result.Succeeded);
             Assert.Contains(
@@ -583,11 +599,14 @@ public sealed class ConfigServiceTests
                 plcText,
                 Encoding.GetEncoding(936));
 
+            var logService = new TestLogService();
             var configService = new ConfigService(
-                new TestLogService(),
+                logService,
                 configDirectory);
-            var result = configService.ImportLegacyConfiguration(
-                legacyConfigDirectory);
+            var result = LegacyConfigImporter.Import(
+                legacyConfigDirectory,
+                configService,
+                logService);
 
             Assert.True(
                 result.Succeeded,

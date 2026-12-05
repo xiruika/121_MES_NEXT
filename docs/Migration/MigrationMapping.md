@@ -148,9 +148,10 @@
 
 - `IPlugin`
 - `IPluginContext`
-- `IPluginService`
 - `ILogService`
 - `IConfigService`
+
+Host 专用的 `IPluginService` 位于 `121MES.App/Services`，不进入插件公共 Contracts。
 
 本阶段没有向 Contracts 添加任何内容。后续可能与 Contracts 相关但尚未决定的边界：
 

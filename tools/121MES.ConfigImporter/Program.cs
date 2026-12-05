@@ -123,8 +123,10 @@ internal static class Program
             var configService = new ConfigService(
                 consoleLog,
                 outputConfigDirectory);
-            var result = configService.ImportLegacyConfiguration(
+            var result = LegacyConfigImporter.Import(
                 legacyConfigDirectory,
+                configService,
+                consoleLog,
                 overwriteExisting: true);
 
             report.Warnings.AddRange(result.Warnings);
