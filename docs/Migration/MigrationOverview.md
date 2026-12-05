@@ -10,6 +10,9 @@
 >
 > 本阶段性质：只读检查与文档建立，不修改任何业务代码
 
+> 当前项目树已另行完成重构，结构以
+> [ProjectTreeRefactor.md](ProjectTreeRefactor.md) 为准。
+
 ## 1. 本阶段目标
 
 本阶段用于为旧 WinForms MES 系统迁移到新 WPF 插件化系统建立可追溯的书面基线。范围包括：

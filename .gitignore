@@ -18,6 +18,7 @@ artifacts/
 *.exe
 *.dll
 *.pdb
+!121.Plugins/**/ThirdParty/**/*.dll
 
 # Runtime plugin deployment
 121MES.App/Plugins/*

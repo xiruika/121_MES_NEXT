@@ -7,10 +7,11 @@
 - 不改 `121MES.App` 的源码，也能让宿主发现、显示和启停插件。
 - 会编译、部署并运行项目测试。
 
-本文所有代码都以当前仓库中的 `121MES.SamplePlugin`、`121MES.Contracts`、
-`121MES.App` 和 `121MES.Tests` 为基准。新增的正式业务插件统一放在
-`121.Plugins/<业务领域>/<插件项目>/`；SamplePlugin 和 TestPlugins 保持独立，
-不属于正式业务插件。开始新插件前，建议先完整阅读 `121MES.SamplePlugin`。
+本文所有代码都以当前仓库中的 `121MES.Contracts`、`121MES.App`、
+`121.Plugins/99.Examples/Sample` 和 `tests/121MES.Tests` 为基准。新增的正式业务
+插件统一放在 `121.Plugins/<业务领域>/<插件项目>/`；SamplePlugin 作为结构示例，
+TestPlugins 作为测试支撑项目，二者均不属于正式业务插件。开始新插件前，建议先完整
+阅读 `121.Plugins/99.Examples/Sample`。
 
 ## 1. 项目整体架构
 
@@ -60,59 +61,67 @@
 121MES.Next/
 ├─ 121MES.App/              # WPF 宿主
 ├─ 121MES.Contracts/        # 宿主与插件公共契约
-├─ 121.Plugins/             # 正式业务插件源码
-│  ├─ 01.Access/
+├─ 121.Plugins/             # 插件源码
 │  ├─ 02.Device/
-│  ├─ 03.Integration/
-│  ├─ 04.Production/
-│  ├─ 05.Quality/
-│  ├─ 06.Operations/
-│  └─ 07.System/
-├─ 121MES.SamplePlugin/     # 独立示例插件
-├─ 121MES.TestPlugins/      # 独立测试插件集合
-├─ 121MES.Tests/            # xUnit 测试
+│  │  ├─ PLC/               # PLC 独立插件
+│  │  └─ Socket/            # Socket 独立插件
+│  └─ 99.Examples/
+│     └─ Sample/            # 示例插件
+├─ tests/
+│  ├─ 121MES.Tests/         # xUnit 测试
+│  └─ 121MES.TestPlugins/   # 测试插件集合
+├─ tools/
+│  ├─ 121MES.ConfigImporter/
+│  └─ 121MES.MYSocketProbe/
 ├─ build/                   # 共享插件部署目标
+├─ docs/                    # 架构与迁移文档
 ├─ 121MES.Next.sln
 └─ README.md
 ```
 
-当前解决方案共有七个项目：
+当前解决方案共有九个项目：
 
 | 项目 | 职责 | 主要内容 |
 | --- | --- | --- |
 | `121MES.App` | WPF 宿主 | 启动、插件发现与加载、菜单、内容区域、配置、日志、插件生命周期 |
 | `121MES.Contracts` | 公共契约 | `IPlugin`、`IPluginContext`、`ILogService`、`IConfigService` |
-| `121MES.SamplePlugin` | 标准插件示例 | `ExamplePlugin`、`SamplePluginBase`、ViewModel、View、`plugin.json` |
-| `121MES.TestPlugins` | 测试插件集合 | 用于验证加载、启停、上下文、无界面插件和异常隔离的多个 `IPlugin` 实现 |
-| `121MES.Tests` | xUnit 测试 | 契约、插件加载安全、生命周期、菜单、上下文、配置和日志测试 |
-| `121.Plugins/02.Device/121MES.DevicePlugin` | 设备通讯技术插件 | PLC、Socket 兼容层及设备通讯基础设施 |
+| `121.Plugins/02.Device/PLC/121MES.PlcPlugin` | PLC 独立插件 | PLC 连接、端口、通讯单元和 TwinCAT 依赖 |
+| `121.Plugins/02.Device/Socket/121MES.SocketPlugin` | Socket 独立插件 | 旧 MYSocket 服务端和兼容层 |
+| `121.Plugins/99.Examples/Sample/121MES.SamplePlugin` | 标准插件示例 | `ExamplePlugin`、ViewModel、View 和 `plugin.json` |
+| `tests/121MES.TestPlugins` | 测试插件集合 | 用于验证加载、启停、上下文、无界面插件和异常隔离的多个 `IPlugin` 实现 |
+| `tests/121MES.Tests` | xUnit 测试 | 契约、插件加载安全、生命周期、设备插件、菜单、上下文、配置和日志测试 |
 | `tools/121MES.ConfigImporter` | 旧配置迁移工具 | 读取旧配置、生成新配置和迁移证据 |
+| `tools/121MES.MYSocketProbe` | MYSocket 探测工具 | 验证旧 Socket 程序集和序列化兼容性 |
 
 正式业务插件的源码统一放在 `121.Plugins/`，按领域分类：
 
 ```text
 121.Plugins/
-├─ 01.Access/       # LoginPlugin
-├─ 02.Device/       # DevicePlugin
-├─ 03.Integration/  # SocketPlugin、FileTransferPlugin
-├─ 04.Production/   # ProductionPlugin
-├─ 05.Quality/      # QualityPlugin
-├─ 06.Operations/   # AlarmPlugin、StatisticsPlugin
-└─ 07.System/       # SettingsPlugin
+├─ 02.Device/
+│  ├─ PLC/          # PlcPlugin
+│  └─ Socket/       # SocketPlugin
+└─ 99.Examples/
+   └─ Sample/       # SamplePlugin
 ```
 
-`02.Device` 已有技术兼容插件，但正式迁移业务插件仍未获准扩展。其余分类目录
-作为后续业务领域入口。不要把 `121MES.SamplePlugin` 或 `121MES.TestPlugins`
-移入 `121.Plugins` 充当业务插件。
+PLC 与 Socket 分别编译、部署、加载和启停，彼此不得建立项目引用。测试插件仍放在
+`tests/`，示例插件固定放在 `121.Plugins/99.Examples/`。
 
 项目引用关系如下：
 
 ```text
 121MES.App
 ├─ 121MES.Contracts
+├─ 121MES.PlcPlugin（仅构建和部署）
+├─ 121MES.SocketPlugin（仅构建和部署）
 ├─ 121MES.SamplePlugin（仅构建和部署）
-├─ 121MES.TestPlugins（仅构建和部署）
-└─ 121MES.DevicePlugin（仅构建和部署）
+└─ 121MES.TestPlugins（仅构建和部署）
+
+121MES.PlcPlugin
+└─ 121MES.Contracts
+
+121MES.SocketPlugin
+└─ 121MES.Contracts
 
 121MES.SamplePlugin
 └─ 121MES.Contracts
@@ -120,12 +129,13 @@
 121MES.TestPlugins
 └─ 121MES.Contracts
 
-121MES.Tests
+tests/121MES.Tests
 ├─ 121MES.App
 ├─ 121MES.Contracts
+├─ 121MES.PlcPlugin
+├─ 121MES.SocketPlugin
 ├─ 121MES.SamplePlugin
 ├─ 121MES.TestPlugins
-├─ 121MES.DevicePlugin
 └─ 121MES.ConfigImporter
 
 121MES.ConfigImporter
@@ -252,7 +262,7 @@ _dispatcher.BeginInvoke(
 当前独立保留的示例结构为：
 
 ```text
-121MES.SamplePlugin/
+121.Plugins/99.Examples/Sample/
 ├─ 121MES.SamplePlugin.csproj
 ├─ ExamplePlugin.cs
 ├─ plugin.json
@@ -264,7 +274,7 @@ _dispatcher.BeginInvoke(
 ```
 
 纯后台插件可以没有 `ViewModels` 和 `Views`，也不需要实现 `CreateView()`。
-`121MES.TestPlugins/HeadlessTestPlugin.cs` 就是一个无界面示例。
+`tests/121MES.TestPlugins/HeadlessTestPlugin.cs` 就是一个无界面示例。
 
 插件内部保持简单 MVVM 结构：一个插件项目负责自身 `IPlugin` 实现、ViewModel、
 View 和业务处理；不建立跨插件的共享基类框架，也不把其他插件的 View 或 ViewModel
@@ -285,7 +295,7 @@ View 和业务处理；不建立跨插件的共享基类框架，也不把其他
 
 ## 5. plugin.json 格式
 
-当前 `121MES.SamplePlugin/plugin.json` 内容为：
+当前 `121.Plugins/99.Examples/Sample/plugin.json` 内容为：
 
 ```json
 {
@@ -478,7 +488,7 @@ public sealed class ExamplePlugin : SamplePluginBase
 4. 用 `[RelayCommand]` 声明界面操作。
 
 完整的状态和命令示例如下，代码直接取自当前的
-`121MES.SamplePlugin/ViewModels/SamplePluginViewModel.cs`：
+`121.Plugins/99.Examples/Sample/ViewModels/SamplePluginViewModel.cs`：
 
 ```csharp
 using System.Windows.Threading;
@@ -970,7 +980,7 @@ Debug 和 Release 使用相同的插件包目录结构。共享部署目标会�
 手工部署时，也必须保持同样的目录结构。不要只复制入口 DLL，否则依赖文件缺失时
 插件会在加载阶段失败。
 
-当前解决方案中的 `121MES.TestPlugins` 也会按同样规则部署到宿主 `Plugins`
+当前解决方案中的 `tests/121MES.TestPlugins` 也会按同样规则部署到宿主 `Plugins`
 目录，用于验证框架的加载、启停和异常隔离。调试宿主时在菜单中看到测试插件属于
 正常现象，它们不是业务插件模板。
 
@@ -1003,19 +1013,19 @@ dotnet test .\121MES.Next.sln --no-build
 只运行示例插件测试：
 
 ```powershell
-dotnet test .\121MES.Tests\121MES.Tests.csproj --filter "FullyQualifiedName~SamplePluginTests"
+dotnet test .\tests\121MES.Tests\121MES.Tests.csproj --filter "FullyQualifiedName~SamplePluginTests"
 ```
 
 只运行插件生命周期测试：
 
 ```powershell
-dotnet test .\121MES.Tests\121MES.Tests.csproj --filter "FullyQualifiedName~PluginManagerLifecycleTests"
+dotnet test .\tests\121MES.Tests\121MES.Tests.csproj --filter "FullyQualifiedName~PluginManagerLifecycleTests"
 ```
 
 只运行插件上下文测试：
 
 ```powershell
-dotnet test .\121MES.Tests\121MES.Tests.csproj --filter "FullyQualifiedName~PluginContextTests"
+dotnet test .\tests\121MES.Tests\121MES.Tests.csproj --filter "FullyQualifiedName~PluginContextTests"
 ```
 
 新增插件至少应手工验证以下内容：
@@ -1032,11 +1042,11 @@ dotnet test .\121MES.Tests\121MES.Tests.csproj --filter "FullyQualifiedName~Plug
 
 如果要做自动化测试，可以参考现有测试：
 
-- `121MES.Tests/SamplePluginTests.cs`：元数据、View、Dispatcher 更新、重复启停和停止后无更新。
-- `121MES.Tests/PluginManagerLifecycleTests.cs`：插件加载、状态、自动启动和停止。
-- `121MES.Tests/PluginContextTests.cs`：上下文注入、日志和配置。
-- `121MES.Tests/PluginLoadSecurityTests.cs`：入口 DLL、依赖、重复项和异常隔离。
-- `121MES.Tests/PluginDiscoveryServiceTests.cs`：运行时与开发态插件目录解析。
+- `tests/121MES.Tests/SamplePluginTests.cs`：元数据、View、Dispatcher 更新、重复启停和停止后无更新。
+- `tests/121MES.Tests/PluginManagerLifecycleTests.cs`：插件加载、状态、自动启动和停止。
+- `tests/121MES.Tests/PluginContextTests.cs`：上下文注入、日志和配置。
+- `tests/121MES.Tests/PluginLoadSecurityTests.cs`：入口 DLL、依赖、重复项和异常隔离。
+- `tests/121MES.Tests/PluginDiscoveryServiceTests.cs`：运行时与开发态插件目录解析。
 
 ## 新建插件验收清单
 
@@ -1062,16 +1072,16 @@ dotnet test .\121MES.Tests\121MES.Tests.csproj --filter "FullyQualifiedName~Plug
 - [IPlugin.cs](121MES.Contracts/IPlugin.cs)
 - [IPluginContext.cs](121MES.Contracts/IPluginContext.cs)
 - [IPluginService.cs](121MES.App/Services/IPluginService.cs)
-- [ExamplePlugin.cs](121MES.SamplePlugin/ExamplePlugin.cs)
-- [SamplePluginViewModel.cs](121MES.SamplePlugin/ViewModels/SamplePluginViewModel.cs)
-- [SamplePluginView.xaml](121MES.SamplePlugin/Views/SamplePluginView.xaml)
-- [SamplePluginView.xaml.cs](121MES.SamplePlugin/Views/SamplePluginView.xaml.cs)
-- [121MES.SamplePlugin.csproj](121MES.SamplePlugin/121MES.SamplePlugin.csproj)
-- [SamplePlugin/plugin.json](121MES.SamplePlugin/plugin.json)
+- [ExamplePlugin.cs](121.Plugins/99.Examples/Sample/ExamplePlugin.cs)
+- [SamplePluginViewModel.cs](121.Plugins/99.Examples/Sample/ViewModels/SamplePluginViewModel.cs)
+- [SamplePluginView.xaml](121.Plugins/99.Examples/Sample/Views/SamplePluginView.xaml)
+- [SamplePluginView.xaml.cs](121.Plugins/99.Examples/Sample/Views/SamplePluginView.xaml.cs)
+- [121MES.SamplePlugin.csproj](121.Plugins/99.Examples/Sample/121MES.SamplePlugin.csproj)
+- [SamplePlugin/plugin.json](121.Plugins/99.Examples/Sample/plugin.json)
 - [PluginDeployment.targets](build/PluginDeployment.targets)
-- [HeadlessTestPlugin.cs](121MES.TestPlugins/HeadlessTestPlugin.cs)
-- [ContextTestPlugin.cs](121MES.TestPlugins/ContextTestPlugin.cs)
+- [HeadlessTestPlugin.cs](tests/121MES.TestPlugins/HeadlessTestPlugin.cs)
+- [ContextTestPlugin.cs](tests/121MES.TestPlugins/ContextTestPlugin.cs)
 - [PluginManager.cs](121MES.App/Services/Plugins/PluginManager.cs)
 - [PluginLifecycleService.cs](121MES.App/Services/Plugins/PluginLifecycleService.cs)
-- [SamplePluginTests.cs](121MES.Tests/SamplePluginTests.cs)
-- [PluginManagerLifecycleTests.cs](121MES.Tests/PluginManagerLifecycleTests.cs)
+- [SamplePluginTests.cs](tests/121MES.Tests/SamplePluginTests.cs)
+- [PluginManagerLifecycleTests.cs](tests/121MES.Tests/PluginManagerLifecycleTests.cs)

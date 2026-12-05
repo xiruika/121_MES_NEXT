@@ -1,0 +1,45 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <UseWPF>true</UseWPF>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.0.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\121MES.App\121MES.App.csproj" />
+    <ProjectReference Include="..\..\121MES.Contracts\121MES.Contracts.csproj" />
+    <ProjectReference Include="..\..\121.Plugins\99.Examples\Sample\121MES.SamplePlugin.csproj" />
+    <ProjectReference Include="..\121MES.TestPlugins\121MES.TestPlugins.csproj" />
+    <ProjectReference Include="..\..\121.Plugins\02.Device\PLC\121MES.PlcPlugin.csproj" />
+    <ProjectReference Include="..\..\121.Plugins\02.Device\Socket\121MES.SocketPlugin.csproj" />
+    <ProjectReference Include="..\..\tools\121MES.ConfigImporter\121MES.ConfigImporter.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="PLC">
+      <HintPath>..\..\121.Plugins\02.Device\PLC\ThirdParty\PLC\PLC.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="TestData\LegacyConfigS0\**\*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+</Project>

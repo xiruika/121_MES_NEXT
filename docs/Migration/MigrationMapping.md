@@ -6,6 +6,9 @@
 >
 > 状态：S0 文档映射；全部业务条目均未实施
 
+> 项目树和设备插件边界以
+> [ProjectTreeRefactor.md](ProjectTreeRefactor.md) 为准。
+
 ## 1. 使用说明
 
 - 本表保留总清单的原始编号、来源、主归属和迁移阶段。

@@ -1,0 +1,48 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <AssemblyName>121MES.PlcPlugin</AssemblyName>
+    <RootNamespace>Mes121.DevicePlugin.Plc</RootNamespace>
+    <PlatformTarget>x64</PlatformTarget>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <UseWPF>true</UseWPF>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <IsPackable>false</IsPackable>
+    <PluginPackageName>PlcPlugin</PluginPackageName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\121MES.Contracts\121MES.Contracts.csproj">
+      <Private>false</Private>
+    </ProjectReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="PLC">
+      <HintPath>ThirdParty\PLC\PLC.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <Reference Include="TwinCAT.Ads">
+      <HintPath>ThirdParty\PLC\TwinCAT.Ads.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="ThirdParty\PLC\TcAdsDll.dll"
+          Link="TcAdsDll.dll"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" />
+    <PluginDeploymentAdditionalFiles
+        Include="$(MSBuildProjectDirectory)\ThirdParty\PLC\PLC.dll" />
+    <PluginDeploymentAdditionalFiles
+        Include="$(MSBuildProjectDirectory)\ThirdParty\PLC\TwinCAT.Ads.dll" />
+    <PluginDeploymentAdditionalFiles
+        Include="$(MSBuildProjectDirectory)\ThirdParty\PLC\TcAdsDll.dll" />
+  </ItemGroup>
+
+  <Import Project="..\..\..\build\PluginDeployment.targets" />
+
+</Project>
