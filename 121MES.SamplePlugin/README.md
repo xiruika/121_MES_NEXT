@@ -2,22 +2,26 @@
 
 `121MES.SamplePlugin` 是可复制使用的标准插件示例。
 新插件不需要修改 Host 项目；编译后的插件包会自动部署到宿主的
-`Plugins/<PluginPackageName>/` 目录，并由宿主在启动时发现。
+`121MES.App/Plugins/<PluginPackageName>/` 目录，并由宿主在启动时发现。
+正式业务插件应放在 `121.Plugins/<业务领域>/` 下；本示例和 TestPlugins
+保持独立，不移动到业务插件分类中。
 
 ## 应包含的文件
 
 界面插件建议保留以下结构：
 
 ```text
-121MES.MyPlugin/
-├─ 121MES.MyPlugin.csproj
-├─ MyPlugin.cs
-├─ plugin.json
-├─ ViewModels/
-│  └─ MyPluginViewModel.cs
-└─ Views/
-   ├─ MyPluginView.xaml
-   └─ MyPluginView.xaml.cs
+121.Plugins/
+└─ 01.Access/
+   └─ 121MES.MyPlugin/
+      ├─ 121MES.MyPlugin.csproj
+      ├─ MyPlugin.cs
+      ├─ plugin.json
+      ├─ ViewModels/
+      │  └─ MyPluginViewModel.cs
+      └─ Views/
+         ├─ MyPluginView.xaml
+         └─ MyPluginView.xaml.cs
 ```
 
 其中：
@@ -35,8 +39,8 @@
 1. `121MES.Contracts`，并设置 `<Private>false</Private>`。
 2. 插件自身确实使用的 NuGet 包。
 
-不得引用 `121MES.App` 或任何 App 内部实现类型。跨插件公共接口放在 Contracts，
-具体服务实现留在 Host 或对应基础服务模块。
+不得引用 `121MES.App`、其他插件项目或对方的内部实现。Contracts 只承载宿主与
+插件之间的公共契约，不承载业务实现；跨插件共享代码不能直接建立项目引用。
 
 项目文件必须设置唯一的插件包目录，并导入共享部署目标：
 
@@ -49,12 +53,12 @@
 </PropertyGroup>
 
 <ItemGroup>
-  <ProjectReference Include="..\121MES.Contracts\121MES.Contracts.csproj">
+  <ProjectReference Include="..\..\..\121MES.Contracts\121MES.Contracts.csproj">
     <Private>false</Private>
   </ProjectReference>
 </ItemGroup>
 
-<Import Project="..\build\PluginDeployment.targets" />
+<Import Project="..\..\..\build\PluginDeployment.targets" />
 ```
 
 `PluginPackageName` 决定最终插件目录名，必须与入口 DLL 和
@@ -62,14 +66,17 @@
 
 ## 复制流程
 
-1. 复制 `121MES.SamplePlugin` 目录，并删除复制结果中的 `bin`、`obj` 和 `.vs`。
-2. 重命名项目文件、根命名空间、类名、XAML `x:Class` 和文件引用。
-3. 将 `<PluginPackageName>` 改为新插件的目录名。
-4. 将 `plugin.json` 的 `entryAssembly` 改为新入口 DLL 文件名。
-5. 修改插件的 `Id` 和 `Name`。`Id` 必须全局唯一且长期稳定。
-6. 根据插件实际需要调整 `CreateView`、`StartAsync` 和 `StopAsync`。
-7. 如需统一构建，可将新项目加入 `.sln`；Host 项目无需增加引用。
-8. 编译新插件项目。
+1. 选择 `121.Plugins/` 下合适的业务领域目录。
+2. 复制 `121MES.SamplePlugin` 到 `121.Plugins/<业务领域>/121MES.MyPlugin/`，
+   并删除复制结果中的 `bin`、`obj` 和 `.vs`。
+3. 重命名项目文件、根命名空间、类名、XAML `x:Class` 和文件引用。
+4. 将 `<PluginPackageName>` 改为新插件的目录名。
+5. 将 `plugin.json` 的 `entryAssembly` 改为新入口 DLL 文件名。
+6. 修改插件的 `Id` 和 `Name`。`Id` 必须全局唯一且长期稳定。
+7. 根据插件实际需要调整 `CreateView`、`StartAsync` 和 `StopAsync`。
+8. 将新项目加入 `.sln` 的 `121.Plugins` 和对应领域解决方案文件夹；
+   Host 项目无需增加引用。
+9. 编译新插件项目。
 
 `plugin.json` 示例：
 
@@ -120,7 +127,7 @@ public FrameworkElement CreateView()
 编译插件项目后，共享部署目标会生成：
 
 ```text
-121MES.App/bin/<Configuration>/<TargetFramework>/Plugins/MyPlugin/
+121MES.App/Plugins/MyPlugin/
 ├─ 121MES.MyPlugin.dll
 ├─ 121MES.MyPlugin.deps.json
 ├─ plugin.json
@@ -129,14 +136,17 @@ public FrameworkElement CreateView()
 
 `121MES.Contracts.dll` 不进入插件私有依赖，由宿主统一提供。
 
-宿主启动时扫描 `Plugins` 下的直属目录，并根据 `plugin.json` 的
-`entryAssembly` 加载入口 DLL，因此新插件不需要修改 Host 项目。
+`121MES.App` 构建时会把统一部署目录复制到当前配置的运行输出。宿主扫描
+`Plugins` 下的直属目录，并根据 `plugin.json` 的 `entryAssembly` 加载入口 DLL，
+因此新插件不需要修改 Host 项目。
 
 ## 验收检查
 
 - 插件 `Id` 全局唯一。
 - `plugin.json`、入口 DLL 和 `PluginPackageName` 三者一致。
+- 插件位于 `121.Plugins/<业务领域>/` 对应分类下。
 - 项目未引用 `121MES.App`。
+- 项目未直接引用其他插件项目或内部实现。
 - Contracts 引用设置了 `Private=false`。
 - 编译后 `Plugins/MyPlugin` 文件齐全。
 - 宿主启动后能在菜单中看到新插件。

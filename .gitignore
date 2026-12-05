@@ -15,3 +15,7 @@ TestResults/
 *.exe
 *.dll
 *.pdb
+
+# Runtime plugin deployment
+121MES.App/Plugins/*
+!121MES.App/Plugins/.gitkeep

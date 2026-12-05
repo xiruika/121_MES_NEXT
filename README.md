@@ -8,8 +8,9 @@
 - 会编译、部署并运行项目测试。
 
 本文所有代码都以当前仓库中的 `121MES.SamplePlugin`、`121MES.Contracts`、
-`121MES.App` 和 `121MES.Tests` 为基准。开始新插件前，建议先完整阅读
-`121MES.SamplePlugin`。
+`121MES.App` 和 `121MES.Tests` 为基准。新增的正式业务插件统一放在
+`121.Plugins/<业务领域>/<插件项目>/`；SamplePlugin 和 TestPlugins 保持独立，
+不属于正式业务插件。开始新插件前，建议先完整阅读 `121MES.SamplePlugin`。
 
 ## 1. 项目整体架构
 
@@ -39,7 +40,8 @@
 启动顺序如下：
 
 1. `App.OnStartup` 创建 `AppStartupService`。
-2. `PluginManager.LoadPlugins()` 扫描程序目录下的 `Plugins`。
+2. `PluginManager.LoadPlugins()` 扫描运行目录下的 `Plugins`；
+   开发构建运行目录尚未包含插件时，回退到 `121MES.App/Plugins`。
 3. 每个直属子目录被视为一个插件包，并从包目录读取 `plugin.json`。
 4. 宿主加载入口 DLL，创建其中可实例化的 `IPlugin` 实现。
 5. 宿主调用插件的 `Initialize(IPluginContext)`，然后注册插件。
@@ -50,9 +52,31 @@
 
 某个插件包加载失败时，宿主会记录日志并继续加载其他插件。
 
-## 2. 五个项目分别负责什么
+## 2. 项目目录、职责与插件分类
 
-解决方案中共有五个项目：
+当前仓库的源码组织如下：
+
+```text
+121MES.Next/
+├─ 121MES.App/              # WPF 宿主
+├─ 121MES.Contracts/        # 宿主与插件公共契约
+├─ 121.Plugins/             # 正式业务插件源码
+│  ├─ 01.Access/
+│  ├─ 02.Device/
+│  ├─ 03.Integration/
+│  ├─ 04.Production/
+│  ├─ 05.Quality/
+│  ├─ 06.Operations/
+│  └─ 07.System/
+├─ 121MES.SamplePlugin/     # 独立示例插件
+├─ 121MES.TestPlugins/      # 独立测试插件集合
+├─ 121MES.Tests/            # xUnit 测试
+├─ build/                   # 共享插件部署目标
+├─ 121MES.Next.sln
+└─ README.md
+```
+
+当前解决方案共有五个项目：
 
 | 项目 | 职责 | 主要内容 |
 | --- | --- | --- |
@@ -61,6 +85,22 @@
 | `121MES.SamplePlugin` | 标准插件示例 | `ExamplePlugin`、`SamplePluginBase`、ViewModel、View、`plugin.json` |
 | `121MES.TestPlugins` | 测试插件集合 | 用于验证加载、启停、上下文、无界面插件和异常隔离的多个 `IPlugin` 实现 |
 | `121MES.Tests` | xUnit 测试 | 契约、插件加载安全、生命周期、菜单、上下文、配置和日志测试 |
+
+正式业务插件的源码统一放在 `121.Plugins/`，按领域分类：
+
+```text
+121.Plugins/
+├─ 01.Access/       # LoginPlugin
+├─ 02.Device/       # DevicePlugin
+├─ 03.Integration/  # SocketPlugin、FileTransferPlugin
+├─ 04.Production/   # ProductionPlugin
+├─ 05.Quality/      # QualityPlugin
+├─ 06.Operations/   # AlarmPlugin、StatisticsPlugin
+└─ 07.System/       # SettingsPlugin
+```
+
+当前尚无正式业务插件项目，因此上述目录暂时只作为分类入口。不要把
+`121MES.SamplePlugin` 或 `121MES.TestPlugins` 移入 `121.Plugins` 充当业务插件。
 
 项目引用关系如下：
 
@@ -79,10 +119,21 @@
 ├─ 121MES.Contracts
 ├─ 121MES.SamplePlugin
 └─ 121MES.TestPlugins
+
+121.Plugins/<业务领域>/<正式插件>
+└─ 121MES.Contracts
 ```
 
-插件项目不能引用 `121MES.App`。如果插件需要新的宿主能力，应先评估是否要把它作为
-公共契约加入 `121MES.Contracts`，不要依赖 `121MES.App` 的内部实现。
+架构边界如下：
+
+- `121MES.App` 只负责宿主、插件发现加载、菜单、内容承载和生命周期，不放具体业务逻辑。
+- `121MES.Contracts` 只放宿主与插件之间的公共接口和契约，不放业务实现。
+- 正式插件只通过 `121MES.Contracts` 与宿主交互，不引用 `121MES.App` 内部类型。
+- 插件之间不得直接引用对方的项目、实现类型或内部服务。
+- 新插件通过插件目录和 `plugin.json` 被发现，不需要修改 `MainWindowViewModel`，
+  也不需要把插件类型硬编码到宿主菜单。
+- 如果插件确实需要新的宿主能力，应单独评审是否需要扩展公共契约；
+  不要把业务实现放入 Contracts。
 
 ## 3. MVVM 的使用规则
 
@@ -170,21 +221,24 @@ _dispatcher.BeginInvoke(
 
 ## 4. 插件目录结构
 
-带界面的插件建议使用下面的源码结构。该结构与 `121MES.SamplePlugin` 一致：
+正式业务插件应放在 `121.Plugins/<业务领域>/` 下。带界面的插件建议使用下面的
+源码结构：
 
 ```text
-121MES.MyPlugin/
-├─ 121MES.MyPlugin.csproj
-├─ MyPlugin.cs
-├─ plugin.json
-├─ ViewModels/
-│  └─ MyPluginViewModel.cs
-└─ Views/
-   ├─ MyPluginView.xaml
-   └─ MyPluginView.xaml.cs
+121.Plugins/
+└─ 01.Access/
+   └─ 121MES.MyPlugin/
+      ├─ 121MES.MyPlugin.csproj
+      ├─ MyPlugin.cs
+      ├─ plugin.json
+      ├─ ViewModels/
+      │  └─ MyPluginViewModel.cs
+      └─ Views/
+         ├─ MyPluginView.xaml
+         └─ MyPluginView.xaml.cs
 ```
 
-当前示例的真实结构为：
+当前独立保留的示例结构为：
 
 ```text
 121MES.SamplePlugin/
@@ -201,10 +255,14 @@ _dispatcher.BeginInvoke(
 纯后台插件可以没有 `ViewModels` 和 `Views`，也不需要实现 `CreateView()`。
 `121MES.TestPlugins/HeadlessTestPlugin.cs` 就是一个无界面示例。
 
-插件编译后，运行包目录结构如下：
+插件内部保持简单 MVVM 结构：一个插件项目负责自身 `IPlugin` 实现、ViewModel、
+View 和业务处理；不建立跨插件的共享基类框架，也不把其他插件的 View 或 ViewModel
+放入当前项目。
+
+插件编译后，统一部署目录结构如下：
 
 ```text
-121MES.App/bin/Debug/net10.0-windows/Plugins/SamplePlugin/
+121MES.App/Plugins/SamplePlugin/
 ├─ 121MES.SamplePlugin.dll
 ├─ 121MES.SamplePlugin.deps.json
 ├─ plugin.json
@@ -245,24 +303,28 @@ _dispatcher.BeginInvoke(
 
 推荐直接复制 `121MES.SamplePlugin`，不要从空项目开始。步骤如下：
 
-1. 将 `121MES.SamplePlugin` 复制为 `121MES.MyPlugin`。
-2. 删除复制目录中的 `bin`、`obj` 和 `.vs`。
-3. 将项目文件重命名为 `121MES.MyPlugin.csproj`。
-4. 将命名空间 `Mes121.SamplePlugin` 改为 `Mes121.MyPlugin`。
-5. 将 `ExamplePlugin` 改为实际插件类名，例如 `MyPlugin`。
-6. 将 `SamplePluginViewModel` 改为 `MyPluginViewModel`。
-7. 将 `SamplePluginView` 改为 `MyPluginView`，并同步修改 XAML 的 `x:Class`。
-8. 将 `SamplePluginBase` 重命名为自己的基类名，例如 `MyPluginBase`。
-9. 修改插件 `Id` 和 `Name`，`Id` 必须全局唯一并长期稳定。
-10. 修改 `PluginPackageName` 和 `plugin.json` 的 `entryAssembly`。
-11. 编译插件项目，确认部署目录已经生成。
-12. 如需统一编译，可将新项目加入 `121MES.Next.sln`；不需要让 `121MES.App` 引用插件。
+1. 根据业务职责选择 `121.Plugins/` 下的领域目录。
+2. 将示例复制到 `121.Plugins/<业务领域>/121MES.MyPlugin/`。
+3. 删除复制目录中的 `bin`、`obj` 和 `.vs`。
+4. 将项目文件重命名为 `121MES.MyPlugin.csproj`。
+5. 将命名空间 `Mes121.SamplePlugin` 改为 `Mes121.MyPlugin`。
+6. 将 `ExamplePlugin` 改为实际插件类名，例如 `MyPlugin`。
+7. 将 `SamplePluginViewModel` 改为 `MyPluginViewModel`。
+8. 将 `SamplePluginView` 改为 `MyPluginView`，并同步修改 XAML 的 `x:Class`。
+9. 将 `SamplePluginBase` 重命名为自己的基类名，例如 `MyPluginBase`。
+10. 修改插件 `Id` 和 `Name`，`Id` 必须全局唯一并长期稳定。
+11. 修改 `PluginPackageName` 和 `plugin.json` 的 `entryAssembly`。
+12. 将新项目加入 `121MES.Next.sln` 的 `121.Plugins` 和对应领域解决方案文件夹。
+13. 编译插件项目，确认运行部署目录已经生成。
+
+不要为了让插件可见而修改 `MainWindowViewModel`、PluginManager 或插件加载器；
+`121MES.App` 也不需要增加对新业务插件项目的引用。
 
 例如，把新建的插件加入解决方案并单独构建：
 
 ```powershell
-dotnet sln .\121MES.Next.sln add .\121MES.MyPlugin\121MES.MyPlugin.csproj
-dotnet build .\121MES.MyPlugin\121MES.MyPlugin.csproj
+dotnet sln .\121MES.Next.sln add .\121.Plugins\01.Access\121MES.MyPlugin\121MES.MyPlugin.csproj
+dotnet build .\121.Plugins\01.Access\121MES.MyPlugin\121MES.MyPlugin.csproj
 ```
 
 新的项目文件应与当前示例保持相同的关键设置。下面是按 `SamplePlugin` 结构改名为
@@ -284,12 +346,12 @@ dotnet build .\121MES.MyPlugin\121MES.MyPlugin.csproj
 
   <ItemGroup>
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
-    <ProjectReference Include="..\121MES.Contracts\121MES.Contracts.csproj">
+    <ProjectReference Include="..\..\..\121MES.Contracts\121MES.Contracts.csproj">
       <Private>false</Private>
     </ProjectReference>
   </ItemGroup>
 
-  <Import Project="..\build\PluginDeployment.targets" />
+  <Import Project="..\..\..\build\PluginDeployment.targets" />
 
 </Project>
 ```
@@ -301,7 +363,8 @@ dotnet build .\121MES.MyPlugin\121MES.MyPlugin.csproj
 - 设置 `<EnableDynamicLoading>true</EnableDynamicLoading>`。
 - `121MES.Contracts` 的引用必须设置 `<Private>false</Private>`。
 - 设置唯一的 `<PluginPackageName>`，它决定运行时插件目录名。
-- 导入 `..\build\PluginDeployment.targets`。
+- 从分类项目目录导入 `..\..\..\build\PluginDeployment.targets`。
+- 不增加插件之间的直接 `ProjectReference`。
 
 新的 `plugin.json`：
 
@@ -856,23 +919,29 @@ _pluginContext?.SaveConfig("MyPlugin.DeviceAddress", "127.0.0.1");
 ## 12. 如何部署插件
 
 插件项目导入了 `build/PluginDeployment.targets`。执行普通项目构建后，插件包会
-自动复制到宿主输出目录：
+自动复制到宿主统一部署目录：
 
 ```text
-121MES.App/bin/<Configuration>/<TargetFramework>/Plugins/<PluginPackageName>/
+121MES.App/Plugins/<PluginPackageName>/
 ```
 
 例如 Debug 构建的示例插件：
 
 ```text
-121MES.App/bin/Debug/net10.0-windows/Plugins/SamplePlugin/
+121MES.App/Plugins/SamplePlugin/
 ├─ 121MES.SamplePlugin.dll
 ├─ 121MES.SamplePlugin.deps.json
 ├─ plugin.json
 └─ CommunityToolkit.Mvvm.dll
 ```
 
-Release 构建会部署到对应的 Release 目录。共享部署目标会检查：
+`121MES.App` 构建时会把该目录复制到当前配置的运行输出：
+
+```text
+121MES.App/bin/<Configuration>/<TargetFramework>/Plugins/<PluginPackageName>/
+```
+
+Debug 和 Release 使用相同的插件包目录结构。共享部署目标会检查：
 
 - 是否设置了 `PluginPackageName`。
 - 是否生成了 `<项目名>.deps.json`。
@@ -956,11 +1025,14 @@ dotnet test .\121MES.Tests\121MES.Tests.csproj --filter "FullyQualifiedName~Plug
 - `121MES.Tests/PluginManagerLifecycleTests.cs`：插件加载、状态、自动启动和停止。
 - `121MES.Tests/PluginContextTests.cs`：上下文注入、日志和配置。
 - `121MES.Tests/PluginLoadSecurityTests.cs`：入口 DLL、依赖、重复项和异常隔离。
+- `121MES.Tests/PluginDiscoveryServiceTests.cs`：运行时与开发态插件目录解析。
 
 ## 新建插件验收清单
 
 - 已复制并重命名 `121MES.SamplePlugin` 的项目、文件和类。
+- 正式插件位于 `121.Plugins/<业务领域>/` 对应分类下。
 - 新插件没有引用 `121MES.App`。
+- 新插件没有直接引用其他插件项目或内部实现。
 - `121MES.Contracts` 引用设置了 `<Private>false</Private>`。
 - `UseWPF`、`EnableDynamicLoading`、`PluginPackageName` 已设置。
 - `PluginDeployment.targets` 已导入。
@@ -971,7 +1043,7 @@ dotnet test .\121MES.Tests\121MES.Tests.csproj --filter "FullyQualifiedName~Plug
 - 后台线程只通过 Dispatcher 更新绑定属性，没有 `Thread.Sleep` 或 `async void` 业务循环。
 - 重复启动不会创建重复任务，停止后不会继续更新界面。
 - `StartAsync`、后台循环和 `StopAsync` 正确使用取消令牌并等待任务结束。
-- 项目构建成功，插件包已出现在 `121MES.App/bin/.../Plugins/...`。
+- 项目构建成功，插件包已出现在 `121MES.App/Plugins/...`。
 - `dotnet test .\121MES.Next.sln` 通过。
 
 ## 参考代码

@@ -11,6 +11,8 @@ internal sealed class PluginDiscoveryService
 {
     private const string PluginsDirectoryName = "Plugins";
     private const string PluginManifestFileName = "plugin.json";
+    private const string AppProjectFileName = "121MES.App.csproj";
+    private const int MaximumAppProjectSearchDepth = 8;
 
     private static readonly JsonSerializerOptions PluginManifestJsonOptions = new()
     {
@@ -31,10 +33,59 @@ internal sealed class PluginDiscoveryService
         _logService = logService ?? throw new ArgumentNullException(nameof(logService));
 
         var requestedDirectory = string.IsNullOrWhiteSpace(pluginsDirectory)
-            ? Path.Combine(AppContext.BaseDirectory, PluginsDirectoryName)
+            ? ResolveDefaultPluginsDirectory(AppContext.BaseDirectory)
             : pluginsDirectory;
 
         _pluginsDirectory = Path.GetFullPath(requestedDirectory);
+    }
+
+    internal static string ResolveDefaultPluginsDirectory(string appBaseDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(appBaseDirectory))
+        {
+            throw new ArgumentException(
+                "应用基目录不能为空。",
+                nameof(appBaseDirectory));
+        }
+
+        var normalizedBaseDirectory = Path.GetFullPath(appBaseDirectory);
+        var runtimePluginsDirectory = Path.Combine(
+            normalizedBaseDirectory,
+            PluginsDirectoryName);
+        if (Directory.Exists(runtimePluginsDirectory))
+        {
+            return runtimePluginsDirectory;
+        }
+
+        return TryFindAppProjectPluginsDirectory(normalizedBaseDirectory)
+            ?? runtimePluginsDirectory;
+    }
+
+    private static string? TryFindAppProjectPluginsDirectory(
+        string appBaseDirectory)
+    {
+        DirectoryInfo? directory = new(appBaseDirectory);
+
+        for (var depth = 0;
+             directory is not null && depth < MaximumAppProjectSearchDepth;
+             depth++)
+        {
+            if (File.Exists(
+                    Path.Combine(directory.FullName, AppProjectFileName)))
+            {
+                var projectPluginsDirectory = Path.Combine(
+                    directory.FullName,
+                    PluginsDirectoryName);
+                if (Directory.Exists(projectPluginsDirectory))
+                {
+                    return Path.GetFullPath(projectPluginsDirectory);
+                }
+            }
+
+            directory = directory.Parent;
+        }
+
+        return null;
     }
 
     /// <summary>

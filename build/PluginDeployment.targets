@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <PluginHostAssemblyFileName Condition="'$(PluginHostAssemblyFileName)' == ''">121MES.Contracts.dll</PluginHostAssemblyFileName>
-    <PluginDeployDirectory Condition="'$(PluginDeployDirectory)' == ''">$(MSBuildThisFileDirectory)..\121MES.App\bin\$(Configuration)\$(TargetFramework)\Plugins\$(PluginPackageName)\</PluginDeployDirectory>
+    <PluginDeployDirectory Condition="'$(PluginDeployDirectory)' == ''">$(MSBuildThisFileDirectory)..\121MES.App\Plugins\$(PluginPackageName)\</PluginDeployDirectory>
   </PropertyGroup>
 
   <Target Name="DeployPluginToApp" AfterTargets="Build">
@@ -13,6 +13,7 @@
     <Error Condition="!Exists('$(MSBuildProjectDirectory)\plugin.json')"
            Text="Plugin manifest was not found: $(MSBuildProjectDirectory)\plugin.json" />
 
+    <RemoveDir Directories="$(PluginDeployDirectory)" />
     <MakeDir Directories="$(PluginDeployDirectory)" />
 
     <ItemGroup>
