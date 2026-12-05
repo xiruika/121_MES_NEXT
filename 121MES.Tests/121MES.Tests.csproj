@@ -2,6 +2,7 @@
 
   <PropertyGroup>
     <TargetFramework>net10.0-windows</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
@@ -23,6 +24,20 @@
     <ProjectReference Include="..\121MES.Contracts\121MES.Contracts.csproj" />
     <ProjectReference Include="..\121MES.SamplePlugin\121MES.SamplePlugin.csproj" />
     <ProjectReference Include="..\121MES.TestPlugins\121MES.TestPlugins.csproj" />
+    <ProjectReference Include="..\121.Plugins\02.Device\121MES.DevicePlugin\121MES.DevicePlugin.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="MYSocket">
+      <HintPath>..\121.Plugins\02.Device\121MES.DevicePlugin\ThirdParty\Socket\MYSocket.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="TestData\LegacyConfigS0\**\*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
   </ItemGroup>
 
 </Project>

@@ -1,35 +1,55 @@
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Threading.Channels;
 using Mes121.Contracts.Logging;
 
 namespace Mes121.App.Services;
 
 /// <summary>
-/// 提供线程安全的公共文件日志服务。
+/// 提供线程安全、异步落盘的公共系统日志服务。
 /// </summary>
 /// <remarks>
-/// 默认写入程序目录下的 Logs/yyyy-MM-dd.log，首次写入时自动创建目录。
-/// 支持多个后台任务并发写入，日志写入失败时不会向调用方抛出异常。
+/// 日志按旧版系统日志格式写入
+/// <c>Logs/yyyy-MM-dd/[机器编号_]系统日志_yyyyMMdd.csv</c>。
+/// 文件使用 GB2312、CRLF、四列及尾逗号。调用线程只负责入队，
+/// 后台任务按顺序写入；写入失败不会传播到调用方。
 /// </remarks>
-public sealed class FileLogService : ILogService, IDisposable
+public sealed class FileLogService : ILogService, IDisposable, IAsyncDisposable
 {
     private const string DefaultLogDirectoryName = "Logs";
-    private const string InfoLevel = "INFO";
-    private const string ErrorLevel = "ERROR";
+    private const string DefaultSource = "系统";
+    private const string InfoLevel = "信息";
+    private const string AlarmLevel = "报警";
+    private const string ErrorLevel = "错误";
+    private const string LegacyHeader = "时间,类型,描述,来源,";
+    private const string LegacyNewLine = "\r\n";
 
-    private readonly object _syncRoot = new();
+    private static readonly Encoding LegacyEncoding = CreateLegacyEncoding();
+
+    private readonly object _lifecycleLock = new();
+    private readonly Channel<LogEntry> _queue;
+    private readonly Task _writerTask;
     private readonly string _logDirectory;
+    private readonly string _machineNumber;
+    private readonly string _defaultSource;
 
     private StreamWriter? _writer;
     private DateOnly? _writerDate;
     private bool _disposed;
 
     /// <summary>
-    /// 创建文件日志服务；未指定目录时使用程序目录下的 Logs。
+    /// 创建文件日志服务。
     /// </summary>
-    /// <param name="logDirectory">可选的日志目录。</param>
-    public FileLogService(string? logDirectory = null)
+    /// <param name="logDirectory">可选的日志根目录；默认使用程序目录下的 Logs。</param>
+    /// <param name="machineNumber">
+    /// 可选的文件名前缀；未指定时使用当前计算机名，传空字符串时不添加前缀。
+    /// </param>
+    /// <param name="defaultSource">未显式指定来源时使用的日志来源。</param>
+    public FileLogService(
+        string? logDirectory = null,
+        string? machineNumber = null,
+        string? defaultSource = null)
     {
         var requestedDirectory = string.IsNullOrWhiteSpace(logDirectory)
             ? Path.Combine(AppContext.BaseDirectory, DefaultLogDirectoryName)
@@ -43,123 +63,260 @@ public sealed class FileLogService : ILogService, IDisposable
         {
             _logDirectory = string.Empty;
         }
+
+        _machineNumber = NormalizeFilePart(machineNumber ?? Environment.MachineName);
+        _defaultSource = string.IsNullOrWhiteSpace(defaultSource)
+            ? DefaultSource
+            : NormalizeCsvField(defaultSource);
+
+        _queue = Channel.CreateUnbounded<LogEntry>(new UnboundedChannelOptions
+        {
+            SingleReader = true,
+            SingleWriter = false,
+            AllowSynchronousContinuations = false
+        });
+        _writerTask = Task.Run(ProcessQueueAsync);
     }
 
     /// <summary>
-    /// 获取实际使用的日志目录；路径无效时为空字符串。
+    /// 获取实际使用的日志根目录；路径无效时为空字符串。
     /// </summary>
     public string LogDirectory => _logDirectory;
 
-    /// <summary>
-    /// 记录普通信息日志。
-    /// </summary>
-    /// <param name="message">日志内容。</param>
+    /// <inheritdoc />
     public void Info(string message)
     {
-        Write(InfoLevel, message, null);
+        Enqueue(InfoLevel, message, _defaultSource, null);
     }
 
-    /// <summary>
-    /// 记录错误日志。
-    /// </summary>
-    /// <param name="message">错误内容。</param>
+    /// <inheritdoc />
+    public void Info(string message, string source)
+    {
+        Enqueue(InfoLevel, message, source, null);
+    }
+
+    /// <inheritdoc />
+    public void Alarm(string message)
+    {
+        Enqueue(AlarmLevel, message, _defaultSource, null);
+    }
+
+    /// <inheritdoc />
+    public void Alarm(string message, string source)
+    {
+        Enqueue(AlarmLevel, message, source, null);
+    }
+
+    /// <inheritdoc />
     public void Error(string message)
     {
-        Write(ErrorLevel, message, null);
+        Enqueue(ErrorLevel, message, _defaultSource, null);
     }
 
-    /// <summary>
-    /// 记录异常对象及其完整信息。
-    /// </summary>
-    /// <param name="exception">需要记录的异常。</param>
+    /// <inheritdoc />
+    public void Error(string message, string source)
+    {
+        Enqueue(ErrorLevel, message, source, null);
+    }
+
+    /// <inheritdoc />
     public void Error(Exception exception)
     {
-        Write(ErrorLevel, exception?.Message ?? string.Empty, exception);
+        Enqueue(
+            ErrorLevel,
+            exception?.Message ?? string.Empty,
+            _defaultSource,
+            exception);
     }
 
-    /// <summary>
-    /// 同时记录错误消息和异常对象。
-    /// </summary>
-    /// <param name="message">错误内容。</param>
-    /// <param name="exception">需要记录的异常。</param>
+    /// <inheritdoc />
+    public void Error(Exception exception, string source)
+    {
+        Enqueue(
+            ErrorLevel,
+            exception?.Message ?? string.Empty,
+            source,
+            exception);
+    }
+
+    /// <inheritdoc />
     public void Error(string message, Exception exception)
     {
-        Write(ErrorLevel, message, exception);
+        Enqueue(ErrorLevel, message, _defaultSource, exception);
+    }
+
+    /// <inheritdoc />
+    public void Error(string message, Exception exception, string source)
+    {
+        Enqueue(ErrorLevel, message, source, exception);
     }
 
     /// <summary>
-    /// 关闭并释放当前日志文件；重复调用安全。
+    /// 停止接收新日志，并等待所有已入队日志写完。
     /// </summary>
     public void Dispose()
     {
-        lock (_syncRoot)
+        var writerTask = BeginDispose();
+        if (writerTask is null)
+        {
+            return;
+        }
+
+        try
+        {
+            writerTask.GetAwaiter().GetResult();
+        }
+        catch (Exception)
+        {
+            // 日志释放失败不能影响应用退出。
+        }
+    }
+
+    /// <summary>
+    /// 异步停止接收新日志，并等待所有已入队日志写完。
+    /// </summary>
+    public async ValueTask DisposeAsync()
+    {
+        var writerTask = BeginDispose();
+        if (writerTask is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await writerTask.ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // 日志释放失败不能影响应用退出。
+        }
+    }
+
+    private void Enqueue(
+        string level,
+        string? message,
+        string? source,
+        Exception? exception)
+    {
+        if (_logDirectory.Length == 0)
+        {
+            return;
+        }
+
+        LogEntry entry;
+        try
+        {
+            var timestamp = DateTimeOffset.Now;
+            entry = new LogEntry(
+                timestamp,
+                FormatRecord(timestamp, level, message, source, exception));
+        }
+        catch (Exception)
+        {
+            return;
+        }
+
+        lock (_lifecycleLock)
         {
             if (_disposed)
             {
                 return;
             }
 
-            _disposed = true;
-            CloseWriter();
+            _queue.Writer.TryWrite(entry);
         }
     }
 
-    private void Write(string level, string? message, Exception? exception)
+    private async Task ProcessQueueAsync()
     {
-        lock (_syncRoot)
+        try
         {
-            if (_disposed || _logDirectory.Length == 0)
+            await foreach (var entry in _queue.Reader
+                               .ReadAllAsync()
+                               .ConfigureAwait(false))
             {
-                return;
+                try
+                {
+                    await WriteEntryAsync(entry).ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    await CloseWriterAsync().ConfigureAwait(false);
+                }
             }
-
-            try
-            {
-                var now = DateTimeOffset.Now;
-                var writer = GetWriter(DateOnly.FromDateTime(now.DateTime));
-                writer.Write(FormatEntry(now, level, message, exception));
-            }
-            catch (Exception)
-            {
-                CloseWriter();
-            }
+        }
+        catch (Exception)
+        {
+            // 后台写入任务不得使进程崩溃。
+        }
+        finally
+        {
+            await CloseWriterAsync().ConfigureAwait(false);
         }
     }
 
-    private StreamWriter GetWriter(DateOnly date)
+    private async Task WriteEntryAsync(LogEntry entry)
+    {
+        var entryDate = DateOnly.FromDateTime(entry.Timestamp.DateTime);
+        var writer = await GetWriterAsync(entryDate).ConfigureAwait(false);
+
+        await writer.WriteAsync(LegacyNewLine + entry.Content).ConfigureAwait(false);
+        await writer.FlushAsync().ConfigureAwait(false);
+    }
+
+    private async Task<StreamWriter> GetWriterAsync(DateOnly date)
     {
         if (_writer is not null && _writerDate == date)
         {
             return _writer;
         }
 
-        CloseWriter();
-        Directory.CreateDirectory(_logDirectory);
+        await CloseWriterAsync().ConfigureAwait(false);
 
-        var fileName = $"{date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}.log";
-        var filePath = Path.Combine(_logDirectory, fileName);
-        _writer = OpenWriter(filePath);
-        _writerDate = date;
+        var dateDirectory = Path.Combine(
+            _logDirectory,
+            date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+        Directory.CreateDirectory(dateDirectory);
 
-        return _writer;
-    }
+        var prefix = _machineNumber.Length == 0 ? string.Empty : $"{_machineNumber}_";
+        var fileName =
+            $"{prefix}系统日志_{date.ToString("yyyyMMdd", CultureInfo.InvariantCulture)}.csv";
+        var filePath = Path.Combine(dateDirectory, fileName);
 
-    private static StreamWriter OpenWriter(string filePath)
-    {
         var stream = new FileStream(
             filePath,
             FileMode.Append,
             FileAccess.Write,
             FileShare.ReadWrite,
             bufferSize: 4096,
-            FileOptions.SequentialScan);
+            FileOptions.Asynchronous | FileOptions.SequentialScan);
 
         try
         {
-            return new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false))
+            var shouldWriteHeader = stream.Length == 0;
+            var writer = new StreamWriter(stream, LegacyEncoding, bufferSize: 4096)
             {
-                AutoFlush = true
+                AutoFlush = false,
+                NewLine = LegacyNewLine
             };
+
+            try
+            {
+                if (shouldWriteHeader)
+                {
+                    await writer.WriteAsync(LegacyHeader).ConfigureAwait(false);
+                }
+
+                _writer = writer;
+                _writerDate = date;
+                return writer;
+            }
+            catch (Exception)
+            {
+                await writer.DisposeAsync().ConfigureAwait(false);
+                throw;
+            }
         }
         catch (Exception)
         {
@@ -168,32 +325,7 @@ public sealed class FileLogService : ILogService, IDisposable
         }
     }
 
-    private static string FormatEntry(
-        DateTimeOffset timestamp,
-        string level,
-        string? message,
-        Exception? exception)
-    {
-        var content = new StringBuilder(message ?? string.Empty);
-
-        if (exception is not null)
-        {
-            if (content.Length > 0)
-            {
-                content.Append(Environment.NewLine);
-            }
-
-            content.Append(exception);
-        }
-
-        var formattedTimestamp = timestamp.ToString(
-            "yyyy-MM-dd HH:mm:ss.fff",
-            CultureInfo.InvariantCulture);
-
-        return $"[{formattedTimestamp}] [{level}] {content}{Environment.NewLine}";
-    }
-
-    private void CloseWriter()
+    private async Task CloseWriterAsync()
     {
         var writer = _writer;
         _writer = null;
@@ -206,11 +338,109 @@ public sealed class FileLogService : ILogService, IDisposable
 
         try
         {
-            writer.Dispose();
+            await writer.FlushAsync().ConfigureAwait(false);
         }
         catch (Exception)
         {
-            // Logging must never propagate file-system failures.
+            // 关闭阶段仍需继续释放句柄。
+        }
+
+        try
+        {
+            await writer.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // 日志释放失败不能影响应用退出。
         }
     }
+
+    private Task? BeginDispose()
+    {
+        lock (_lifecycleLock)
+        {
+            if (_disposed)
+            {
+                return null;
+            }
+
+            _disposed = true;
+            _queue.Writer.TryComplete();
+            return _writerTask;
+        }
+    }
+
+    private static string FormatRecord(
+        DateTimeOffset timestamp,
+        string level,
+        string? message,
+        string? source,
+        Exception? exception)
+    {
+        var description = new StringBuilder(message ?? string.Empty);
+
+        if (exception is not null)
+        {
+            if (description.Length > 0)
+            {
+                description.Append(LegacyNewLine);
+            }
+
+            description.Append(GetFullExceptionText(exception));
+        }
+
+        var formattedTimestamp = timestamp.ToString(
+            "HH:mm:ss:fff",
+            CultureInfo.InvariantCulture);
+        var formattedSource = string.IsNullOrWhiteSpace(source)
+            ? DefaultSource
+            : source;
+
+        return string.Join(
+            ',',
+            formattedTimestamp,
+            NormalizeCsvField(level),
+            NormalizeCsvField(description.ToString()),
+            NormalizeCsvField(formattedSource),
+            string.Empty);
+    }
+
+    private static string GetFullExceptionText(Exception exception)
+    {
+        try
+        {
+            return exception.ToString();
+        }
+        catch (Exception)
+        {
+            return $"{exception.GetType().FullName}: {exception.Message}";
+        }
+    }
+
+    private static string NormalizeCsvField(string value)
+    {
+        // 旧版 ALogHelper 在写系统日志前把 ASCII 逗号替换为中文逗号。
+        return value.Replace(',', '，');
+    }
+
+    private static string NormalizeFilePart(string value)
+    {
+        var normalized = value.Trim();
+        foreach (var invalidCharacter in Path.GetInvalidFileNameChars())
+        {
+            normalized = normalized.Replace(invalidCharacter, '_');
+        }
+
+        return normalized.TrimEnd('.', ' ');
+    }
+
+    private static Encoding CreateLegacyEncoding()
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        return Encoding.GetEncoding("gb2312");
+    }
+
+    private readonly record struct LogEntry(
+        DateTimeOffset Timestamp,
+        string Content);
 }

@@ -88,6 +88,61 @@ public sealed class AppStartupServiceTests
     }
 
     [Fact]
+    public async Task Start_WritesLifecycleLogsBeforePluginLoading()
+    {
+        var context = CreateContext(
+            (logService, configService, pluginDirectory) =>
+                new AppStartupService(
+                    logService,
+                    pluginDirectory,
+                    configService,
+                    (pluginContext, resolvedConfigService) =>
+                    {
+                        Assert.Same(configService, resolvedConfigService);
+                        logService.Info("测试：插件管理器工厂已调用。");
+                        return new PluginManager(
+                            logService,
+                            pluginDirectory,
+                            pluginContext,
+                            resolvedConfigService);
+                    }));
+
+        try
+        {
+            context.Service.Start();
+
+            var messages = context.LogService.InfoMessages.ToList();
+            var startupLogIndex = messages.FindIndex(
+                message => message.Contains(
+                    "应用启动服务开始初始化",
+                    StringComparison.Ordinal));
+            var configLogIndex = messages.FindIndex(
+                message => message.Contains(
+                    "配置服务已初始化",
+                    StringComparison.Ordinal));
+            var managerFactoryIndex = messages.FindIndex(
+                message => message.Contains(
+                    "插件管理器工厂已调用",
+                    StringComparison.Ordinal));
+            var loadCompletedIndex = messages.FindIndex(
+                message => message.Contains(
+                    "插件加载阶段已完成",
+                    StringComparison.Ordinal));
+
+            Assert.True(startupLogIndex >= 0);
+            Assert.True(configLogIndex > startupLogIndex);
+            Assert.True(managerFactoryIndex > configLogIndex);
+            Assert.True(loadCompletedIndex > managerFactoryIndex);
+        }
+        finally
+        {
+            await context.Service.StopAsync();
+            context.Service.Dispose();
+            TryDeleteDirectory(context.TestDirectory);
+        }
+    }
+
+    [Fact]
     public async Task StopAsync_WhileAutoStartIsRunning_CancelsBatchAndWaitsForCleanup()
     {
         var context = CreateContext();
@@ -611,6 +666,43 @@ public sealed class AppStartupServiceTests
             Assert.DoesNotContain(
                 context.LogService.ErrorMessages,
                 message => message.Contains("超时", StringComparison.Ordinal));
+        }
+        finally
+        {
+            await context.Service.StopAsync();
+            context.Service.Dispose();
+            TryDeleteDirectory(context.TestDirectory);
+        }
+    }
+
+    [Fact]
+    public async Task StopAsync_LogsHostCompletionAfterPluginStopCompletes()
+    {
+        var context = CreateContext();
+
+        try
+        {
+            context.Service.Start();
+            var pluginService = Assert.IsAssignableFrom<IPluginService>(
+                context.Service.PluginService);
+            var plugin = new RecordingStopPlugin("test.shutdown.log-order");
+            Assert.True(pluginService.AddPlugin(plugin));
+            Assert.True(await pluginService.StartPluginAsync(plugin.Id));
+
+            await context.Service.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
+
+            var messages = context.LogService.InfoMessages.ToList();
+            var pluginStoppedIndex = messages.FindIndex(
+                message => message.Contains(
+                    $"插件停止成功：{plugin.Id}",
+                    StringComparison.Ordinal));
+            var hostCompletedIndex = messages.FindIndex(
+                message => message.Contains(
+                    "应用启动服务停止流程完成",
+                    StringComparison.Ordinal));
+
+            Assert.True(pluginStoppedIndex >= 0);
+            Assert.True(hostCompletedIndex > pluginStoppedIndex);
         }
         finally
         {

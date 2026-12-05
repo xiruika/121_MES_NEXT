@@ -369,7 +369,11 @@ internal sealed class PluginLoadContext : AssemblyLoadContext
         var libraryPath = _resolver.ResolveUnmanagedDllToPath(unmanagedDllName);
         if (libraryPath is null)
         {
-            return IntPtr.Zero;
+            libraryPath = FindLocalUnmanagedDll(unmanagedDllName);
+            if (libraryPath is null)
+            {
+                return IntPtr.Zero;
+            }
         }
 
         EnsurePathBelongsToPlugin(
@@ -389,6 +393,30 @@ internal sealed class PluginLoadContext : AssemblyLoadContext
         }
 
         return LoadUnmanagedDllFromPath(libraryPath);
+    }
+
+    private string? FindLocalUnmanagedDll(string unmanagedDllName)
+    {
+        if (string.IsNullOrWhiteSpace(unmanagedDllName))
+        {
+            return null;
+        }
+
+        var localPath = Path.Combine(PluginDirectory, unmanagedDllName);
+        if (File.Exists(localPath))
+        {
+            return localPath;
+        }
+
+        if (Path.HasExtension(unmanagedDllName))
+        {
+            return null;
+        }
+
+        localPath = Path.Combine(
+            PluginDirectory,
+            $"{unmanagedDllName}.dll");
+        return File.Exists(localPath) ? localPath : null;
     }
 
     private Assembly LoadManagedDependency(

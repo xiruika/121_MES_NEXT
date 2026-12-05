@@ -9,12 +9,13 @@ namespace Mes121.App.Services;
 /// <summary>
 /// 将字符串配置保存为程序目录下的 Config/settings.json。
 /// 自动创建目录，每次从磁盘读取，不使用全局静态缓存。
-/// 配置读写失败仅记录日志，不会导致程序崩溃。
+/// 配置读写或旧配置导入失败时记录明确错误，不导致应用崩溃。
 /// </summary>
 public sealed class ConfigService : IConfigService
 {
     private const string ConfigDirectoryName = "Config";
     private const string ConfigFileName = "settings.json";
+    private const string ConfigBackupFileName = "settings.json.bak";
 
     private readonly object _syncRoot = new();
     private readonly ILogService _logService;
@@ -54,12 +55,22 @@ public sealed class ConfigService : IConfigService
         EnsureConfigDirectory();
     }
 
+    /// <summary>
+    /// 获取实际使用的配置目录；路径无效时为空字符串。
+    /// </summary>
+    public string ConfigDirectory => _configDirectory;
+
+    /// <summary>
+    /// 获取实际使用的配置文件路径；路径无效时为空字符串。
+    /// </summary>
+    public string ConfigFilePath => _configFilePath;
+
     /// <inheritdoc />
     public string GetString(string key, string defaultValue)
     {
         if (string.IsNullOrWhiteSpace(key))
         {
-            _logService.Error("配置键不能为空。");
+            _logService.Error("读取配置失败：配置键不能为空或仅包含空白字符。");
             return defaultValue;
         }
 
@@ -81,7 +92,13 @@ public sealed class ConfigService : IConfigService
     {
         if (string.IsNullOrWhiteSpace(key))
         {
-            _logService.Error("配置键不能为空。");
+            _logService.Error("保存配置失败：配置键不能为空或仅包含空白字符。");
+            return false;
+        }
+
+        if (value is null)
+        {
+            _logService.Error($"保存配置“{key}”失败：配置值不能为 null。");
             return false;
         }
 
@@ -102,16 +119,142 @@ public sealed class ConfigService : IConfigService
             }
             catch (Exception exception)
             {
-                _logService.Error($"保存配置“{key}”失败。", exception);
+                _logService.Error(
+                    $"保存配置“{key}”到“{_configFilePath}”失败。",
+                    exception);
                 return false;
             }
         }
     }
 
-    // 文件不存在时视为空配置；读取或解析失败时记录日志并返回 false。
-    private bool TryLoadConfiguration(out Dictionary<string, string?> configuration)
+    /// <summary>
+    /// 只读解析旧 MES 配置，并按显式白名单合并到新 settings.json。
+    /// 默认不覆盖新配置中已经存在的键。
+    /// </summary>
+    /// <param name="legacyConfigDirectory">旧程序 SysConfig 目录。</param>
+    /// <param name="overwriteExisting">是否覆盖新配置中已存在的键。</param>
+    internal LegacyConfigImportResult ImportLegacyConfiguration(
+        string legacyConfigDirectory,
+        bool overwriteExisting = false)
     {
-        configuration = new Dictionary<string, string?>(StringComparer.Ordinal);
+        lock (_syncRoot)
+        {
+            if (_configDirectory.Length == 0)
+            {
+                var invalidPathResult = new LegacyConfigImportResult();
+                AddImportError(
+                    invalidPathResult,
+                    "导入旧配置失败：新配置目录无效。");
+                LogImportErrors(invalidPathResult);
+                return invalidPathResult;
+            }
+
+            if (string.IsNullOrWhiteSpace(legacyConfigDirectory))
+            {
+                var missingPathResult = new LegacyConfigImportResult();
+                AddImportError(
+                    missingPathResult,
+                    "导入旧配置失败：旧配置目录不能为空。");
+                LogImportErrors(missingPathResult);
+                return missingPathResult;
+            }
+
+            string resolvedLegacyDirectory;
+            try
+            {
+                resolvedLegacyDirectory = Path.GetFullPath(
+                    legacyConfigDirectory);
+            }
+            catch (Exception exception)
+            {
+                var invalidLegacyPathResult = new LegacyConfigImportResult();
+                AddImportError(
+                    invalidLegacyPathResult,
+                    $"导入旧配置失败：旧配置目录“{legacyConfigDirectory}”无效。{exception.Message}");
+                LogImportErrors(invalidLegacyPathResult);
+                return invalidLegacyPathResult;
+            }
+
+            if (!EnsureConfigDirectory())
+            {
+                var directoryResult = new LegacyConfigImportResult();
+                AddImportError(
+                    directoryResult,
+                    $"导入旧配置失败：无法创建新配置目录“{_configDirectory}”。");
+                LogImportErrors(directoryResult);
+                return directoryResult;
+            }
+
+            var result = LegacyConfigImporter.Read(resolvedLegacyDirectory);
+            if (!result.Succeeded)
+            {
+                LogImportErrors(result);
+                return result;
+            }
+
+            if (!TryLoadConfiguration(out var configuration))
+            {
+                AddImportError(
+                    result,
+                    $"导入旧配置失败：现有新配置文件“{_configFilePath}”无法读取或解析，未覆盖原文件。");
+                LogImportErrors(result);
+                return result;
+            }
+
+            var importedCount = 0;
+            var skippedExistingCount = 0;
+            foreach (var item in result.Values.OrderBy(
+                         item => item.Key,
+                         StringComparer.Ordinal))
+            {
+                if (!overwriteExisting && configuration.ContainsKey(item.Key))
+                {
+                    skippedExistingCount++;
+                    continue;
+                }
+
+                configuration[item.Key] = item.Value;
+                importedCount++;
+            }
+
+            if (importedCount > 0)
+            {
+                try
+                {
+                    var json = JsonSerializer.Serialize(
+                        configuration,
+                        _jsonOptions);
+                    SaveAtomically(json);
+                }
+                catch (Exception exception)
+                {
+                    AddImportError(
+                        result,
+                        $"导入旧配置后保存“{_configFilePath}”失败：{exception.Message}");
+                    LogImportErrors(result);
+                    return result;
+                }
+            }
+
+            result.ImportedCount = importedCount;
+            result.SkippedCount += skippedExistingCount;
+            result.Succeeded = true;
+
+            _logService.Info(
+                $"旧配置导入完成：已写入 {importedCount} 项，"
+                + $"跳过 {result.SkippedCount} 项，"
+                + $"警告 {result.Warnings.Count} 条。");
+
+            return result;
+        }
+    }
+
+    // 文件不存在时视为空配置；读取或解析失败时记录明确日志并返回 false。
+    private bool TryLoadConfiguration(
+        out Dictionary<string, string?> configuration)
+    {
+        configuration = new Dictionary<string, string?>(
+            StringComparer.Ordinal);
 
         if (!EnsureConfigDirectory())
         {
@@ -126,22 +269,59 @@ public sealed class ConfigService : IConfigService
         try
         {
             var json = File.ReadAllText(_configFilePath, Encoding.UTF8);
-            configuration = JsonSerializer.Deserialize<Dictionary<string, string?>>(json, _jsonOptions)
-                ?? new Dictionary<string, string?>(StringComparer.Ordinal);
+            var loadedConfiguration =
+                JsonSerializer.Deserialize<Dictionary<string, string?>>(
+                    json,
+                    _jsonOptions);
+
+            if (loadedConfiguration is null)
+            {
+                _logService.Error(
+                    $"读取配置文件“{_configFilePath}”失败：JSON 根对象不能为 null。");
+                return false;
+            }
+
+            var invalidKey = loadedConfiguration.Keys.FirstOrDefault(
+                string.IsNullOrWhiteSpace);
+            if (invalidKey is not null)
+            {
+                _logService.Error(
+                    $"读取配置文件“{_configFilePath}”失败：JSON 对象不能包含空配置键。");
+                return false;
+            }
+
+            configuration = new Dictionary<string, string?>(
+                loadedConfiguration,
+                StringComparer.Ordinal);
             return true;
+        }
+        catch (JsonException exception)
+        {
+            var lineNumber = exception.LineNumber.GetValueOrDefault() + 1;
+            var bytePosition =
+                exception.BytePositionInLine.GetValueOrDefault() + 1;
+            _logService.Error(
+                $"读取配置文件“{_configFilePath}”失败：JSON 非法，"
+                + $"第 {lineNumber} 行、第 {bytePosition} 字节；"
+                + exception.Message);
+            return false;
         }
         catch (Exception exception)
         {
-            _logService.Error($"读取配置文件“{_configFilePath}”失败。", exception);
+            _logService.Error(
+                $"读取配置文件“{_configFilePath}”失败。",
+                exception);
             return false;
         }
     }
 
-    // 自动创建配置目录，失败时记录日志。
+    // 自动创建配置目录，失败时记录明确日志。
     private bool EnsureConfigDirectory()
     {
         if (_configDirectory.Length == 0)
         {
+            _logService.Error(
+                "创建配置目录失败：配置目录路径为空或无效。");
             return false;
         }
 
@@ -152,25 +332,52 @@ public sealed class ConfigService : IConfigService
         }
         catch (Exception exception)
         {
-            _logService.Error($"创建配置目录“{_configDirectory}”失败。", exception);
+            _logService.Error(
+                $"创建配置目录“{_configDirectory}”失败。",
+                exception);
             return false;
         }
     }
 
-    // 通过临时文件替换，避免保存中断后留下不完整配置。
+    // 先写同目录临时文件，再用 File.Replace 原子替换；旧文件保留为 .bak。
     private void SaveAtomically(string json)
     {
         var temporaryFilePath = Path.Combine(
             _configDirectory,
             $".{ConfigFileName}.{Guid.NewGuid():N}.tmp");
+        var backupFilePath = Path.Combine(
+            _configDirectory,
+            ConfigBackupFileName);
+        var utf8WithoutBom = new UTF8Encoding(
+            encoderShouldEmitUTF8Identifier: false);
 
         try
         {
-            File.WriteAllText(
-                temporaryFilePath,
-                json,
-                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-            File.Move(temporaryFilePath, _configFilePath, overwrite: true);
+            using (var stream = new FileStream(
+                       temporaryFilePath,
+                       FileMode.CreateNew,
+                       FileAccess.Write,
+                       FileShare.None,
+                       bufferSize: 4096,
+                       FileOptions.WriteThrough))
+            {
+                var bytes = utf8WithoutBom.GetBytes(json);
+                stream.Write(bytes, 0, bytes.Length);
+                stream.Flush(flushToDisk: true);
+            }
+
+            if (File.Exists(_configFilePath))
+            {
+                File.Replace(
+                    temporaryFilePath,
+                    _configFilePath,
+                    backupFilePath,
+                    ignoreMetadataErrors: true);
+            }
+            else
+            {
+                File.Move(temporaryFilePath, _configFilePath);
+            }
         }
         finally
         {
@@ -191,5 +398,21 @@ public sealed class ConfigService : IConfigService
         {
             // 临时文件清理失败不能影响主程序运行。
         }
+    }
+
+    private void LogImportErrors(LegacyConfigImportResult result)
+    {
+        foreach (var error in result.Errors)
+        {
+            _logService.Error(error);
+        }
+    }
+
+    private void AddImportError(
+        LegacyConfigImportResult result,
+        string message)
+    {
+        result.Succeeded = false;
+        result.Errors.Add(message);
     }
 }

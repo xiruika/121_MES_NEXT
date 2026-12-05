@@ -92,14 +92,22 @@ internal sealed class AppStartupService : IDisposable
 
         try
         {
+            _logService.Info(
+                "应用启动服务开始初始化：配置服务优先于插件加载。");
+
             configService = _configuredConfigService ?? new ConfigService(_logService);
+            _logService.Info(
+                $"配置服务已初始化：{configService.GetType().Name}。");
+
             var pluginContext = new PluginContext(
                 _logService,
                 configService);
             pluginManager = _pluginManagerFactory(
                 pluginContext,
                 configService);
+            _logService.Info("插件管理器已创建，开始加载插件。");
             pluginManager.LoadPlugins();
+            _logService.Info("插件加载阶段已完成。");
 
             lock (_stateSyncRoot)
             {
@@ -115,18 +123,14 @@ internal sealed class AppStartupService : IDisposable
                 _pluginManager = pluginManager;
                 _startupState = StartupState.Started;
             }
+
+            _logService.Info("应用启动服务启动完成。");
         }
         catch
         {
-            try
+            if (pluginManager is not null)
             {
-                pluginManager?.StopAllPluginsAsync().GetAwaiter().GetResult();
-            }
-            catch (Exception cleanupException)
-            {
-                _logService.Error(
-                    "应用启动失败后清理已加载插件资源时发生异常。",
-                    cleanupException);
+                StopPluginsAfterStartupFailure(pluginManager);
             }
 
             lock (_stateSyncRoot)
@@ -134,7 +138,7 @@ internal sealed class AppStartupService : IDisposable
                 _configService = null;
                 _pluginManager = null;
 
-                if (_startupState == StartupState.Starting)
+                if (_startupState is StartupState.Starting or StartupState.Started)
                 {
                     _startupState = StartupState.NotStarted;
                 }
@@ -224,6 +228,8 @@ internal sealed class AppStartupService : IDisposable
             _startupState = StartupState.Stopped;
             var stopwatch = Stopwatch.StartNew();
             var cancellationTask = EnsureAutoStartCancellationStartedLocked();
+            _logService.Info(
+                "应用启动服务收到停止请求，开始取消后台任务并停止插件。");
             _stopTask = StopCoreAsync(
                 cancellationTask,
                 _autoStartTask,
@@ -349,6 +355,11 @@ internal sealed class AppStartupService : IDisposable
                 stopAllCompleted,
                 pluginManager);
         }
+        else
+        {
+            _logService.Info(
+                "应用启动服务停止流程完成：所有停止任务均已结束。");
+        }
 
         if (!cancellationCompleted)
         {
@@ -365,6 +376,33 @@ internal sealed class AppStartupService : IDisposable
         if (stopAllTask is not null && !stopAllCompleted)
         {
             ObserveLateTask(stopAllTask, "插件停止任务");
+        }
+    }
+
+    private void StopPluginsAfterStartupFailure(PluginManager pluginManager)
+    {
+        var stopAllTask = Task.Run(pluginManager.StopAllPluginsAsync);
+
+        try
+        {
+            stopAllTask
+                .WaitAsync(_shutdownTimeout)
+                .GetAwaiter()
+                .GetResult();
+            _logService.Info("应用启动失败后的插件清理已完成。");
+        }
+        catch (TimeoutException)
+        {
+            _logService.Error(
+                $"应用启动失败后等待插件停止超时"
+                + $"（{_shutdownTimeout.TotalSeconds:0.###} 秒）。");
+            ObserveLateTask(stopAllTask, "启动失败后的插件清理任务");
+        }
+        catch (Exception exception)
+        {
+            _logService.Error(
+                "应用启动失败后清理已加载插件资源时发生异常。",
+                exception);
         }
     }
 

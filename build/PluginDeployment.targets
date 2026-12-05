@@ -34,6 +34,9 @@
       <_PluginDeploymentFile Include="$(MSBuildProjectDirectory)\plugin.json">
         <DeploymentRelativePath>plugin.json</DeploymentRelativePath>
       </_PluginDeploymentFile>
+      <_PluginDeploymentFile Include="@(PluginDeploymentAdditionalFiles)">
+        <DeploymentRelativePath>%(Filename)%(Extension)</DeploymentRelativePath>
+      </_PluginDeploymentFile>
     </ItemGroup>
 
     <Copy SourceFiles="@(_PluginDeploymentFile)"

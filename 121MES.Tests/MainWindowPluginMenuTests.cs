@@ -23,6 +23,35 @@ public sealed class MainWindowPluginMenuTests
     private const string SlowPluginId = "test.slow";
 
     [Fact]
+    public void MainWindow_WhenViewModelDisposeFails_LogsExceptionAndCompletesClose()
+    {
+        RunOnStaThread(() =>
+        {
+            var logService = new RecordingLogService();
+            var closed = false;
+            var window = new MainWindow(logService)
+            {
+                DataContext = new ThrowingDisposable()
+            };
+            window.Closed += (_, _) => closed = true;
+
+            window.Show();
+            var exception = Record.Exception(window.Close);
+
+            Assert.Null(exception);
+            Assert.True(closed);
+            Assert.Contains(
+                logService.Errors,
+                message => message.Contains(
+                        "关闭主窗口时释放主窗口 ViewModel 失败",
+                        StringComparison.Ordinal)
+                    && message.Contains(
+                        "测试窗口释放异常",
+                        StringComparison.Ordinal));
+        });
+    }
+
+    [Fact]
     public void MainWindow_ShowsSelectedPluginViewAndAllowsRemovedPluginToBeAddedAgain()
     {
         RunOnStaThread(() =>
@@ -886,6 +915,38 @@ public sealed class MainWindowPluginMenuTests
 
         public void Error(string message, Exception exception)
         {
+        }
+    }
+
+    private sealed class RecordingLogService : ILogService
+    {
+        public List<string> Errors { get; } = [];
+
+        public void Info(string message)
+        {
+        }
+
+        public void Error(string message)
+        {
+            Errors.Add(message);
+        }
+
+        public void Error(Exception exception)
+        {
+            Errors.Add(exception.Message);
+        }
+
+        public void Error(string message, Exception exception)
+        {
+            Errors.Add($"{message} {exception.Message}");
+        }
+    }
+
+    private sealed class ThrowingDisposable : IDisposable
+    {
+        public void Dispose()
+        {
+            throw new InvalidOperationException("测试窗口释放异常。");
         }
     }
 

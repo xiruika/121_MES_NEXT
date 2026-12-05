@@ -1,0 +1,402 @@
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Runtime.Loader;
+using Mes121.App.Services.Plugins;
+using Mes121.Contracts;
+using Mes121.DevicePlugin.Socket;
+using MYSocket;
+using Xunit;
+using DevicePluginType = Mes121.DevicePlugin.DevicePlugin;
+
+namespace Mes121.Tests;
+
+public sealed class LegacySocketServerTests
+{
+    [Fact]
+    public void ServerNetConfigurationReader_ReadsLegacyIpAndPort()
+    {
+        var path = Path.Combine(
+            AppContext.BaseDirectory,
+            "TestData",
+            "LegacyConfigS0",
+            "ServerNet.xml");
+
+        var options = LegacyServerNetConfigurationReader.Read(path);
+
+        Assert.Equal("192.168.3.161", options.ListenIp);
+        Assert.Equal(8080, options.Port);
+        Assert.Equal(10, options.MaxClientNum);
+        Assert.True(options.EnableUnsafeBinaryFormatterSerialization);
+    }
+
+    [Fact]
+    public async Task Server_NotifiesConnectionReceivesSendsAndNotifiesDisconnect()
+    {
+        var port = GetAvailablePort();
+        var log = new RecordingLogService();
+        await using var service = new LegacySocketServerService(log);
+
+        var connected = new TaskCompletionSource<
+            SocketClientConnectionChangedEventArgs>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var disconnected = new TaskCompletionSource<
+            SocketClientConnectionChangedEventArgs>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var received = new TaskCompletionSource<SocketTransferDataKit>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+
+        service.ClientConnectionChanged += (_, eventArgs) =>
+        {
+            if (eventArgs.IsConnected)
+            {
+                connected.TrySetResult(eventArgs);
+            }
+            else
+            {
+                disconnected.TrySetResult(eventArgs);
+            }
+        };
+        service.DataReceived += (_, eventArgs) =>
+        {
+            if (eventArgs.Data.DeviceID == 42)
+            {
+                received.TrySetResult(eventArgs.Data);
+            }
+        };
+
+        Assert.True(await service.StartAsync(
+            CreateOptions(port),
+            CancellationToken.None));
+        Assert.True(service.IsRunning);
+        Assert.True(LegacyBinaryFormatterCompatibility.IsEnabled);
+
+        using var client = new TcpClient();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await client.ConnectAsync(
+            IPAddress.Loopback,
+            port,
+            timeout.Token);
+        var stream = client.GetStream();
+
+        var connectionEvent = await connected.Task.WaitAsync(timeout.Token);
+        Assert.StartsWith(
+            "127.0.0.1:",
+            connectionEvent.RemoteEndPoint);
+
+        var inbound = new SocketTransferDataKit { DeviceID = 42 };
+        var inboundBytes = DataConvert.ConvertToBinary(inbound);
+        await stream.WriteAsync(inboundBytes, timeout.Token);
+
+        var receivedData = await received.Task.WaitAsync(timeout.Token);
+        Assert.Equal(42, receivedData.DeviceID);
+
+        var outbound = new SocketTransferDataKit { DeviceID = 77 };
+        var expectedBytes = DataConvert.ConvertToBinary(outbound);
+        var readTask = ReadExactlyAsync(
+            stream,
+            expectedBytes.Length,
+            timeout.Token);
+
+        Assert.True(await service.SendAsync(outbound, timeout.Token));
+        var actualBytes = await readTask;
+        var sentData = DataConvert.ConvertToClass(
+            new SocketTransferDataKit(),
+            actualBytes);
+        Assert.Equal(77, sentData.DeviceID);
+
+        client.Close();
+        await disconnected.Task.WaitAsync(timeout.Token);
+    }
+
+    [Fact]
+    public async Task DataReceivedSubscriberException_DoesNotStopServer()
+    {
+        var port = GetAvailablePort();
+        var log = new RecordingLogService();
+        await using var service = new LegacySocketServerService(log);
+        var secondPacket = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var packetCount = 0;
+
+        service.DataReceived += (_, _) =>
+        {
+            if (Interlocked.Increment(ref packetCount) == 2)
+            {
+                secondPacket.TrySetResult();
+            }
+
+            throw new InvalidOperationException("模拟接收回调异常");
+        };
+
+        Assert.True(await service.StartAsync(
+            CreateOptions(port),
+            CancellationToken.None));
+
+        using var client = new TcpClient();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await client.ConnectAsync(
+            IPAddress.Loopback,
+            port,
+            timeout.Token);
+        var stream = client.GetStream();
+
+        var payload = DataConvert.ConvertToBinary(
+            new SocketTransferDataKit { DeviceID = 1 });
+        await stream.WriteAsync(payload, timeout.Token);
+        await Task.Delay(150, timeout.Token);
+        await stream.WriteAsync(payload, timeout.Token);
+        await secondPacket.Task.WaitAsync(timeout.Token);
+
+        Assert.True(service.IsRunning);
+        Assert.Contains(
+            log.ErrorMessages,
+            message => message.Contains(
+                "Socket 数据接收回调处理异常",
+                StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task StartAsync_ReturnsFalseWhenPortIsOccupied()
+    {
+        var occupiedListener = new TcpListener(
+            IPAddress.Loopback,
+            port: 0);
+        occupiedListener.Start();
+
+        try
+        {
+            var port = ((IPEndPoint)occupiedListener.LocalEndpoint).Port;
+            var log = new RecordingLogService();
+            await using var service = new LegacySocketServerService(log);
+
+            Assert.False(await service.StartAsync(
+                CreateOptions(port),
+                CancellationToken.None));
+            Assert.False(service.IsRunning);
+            Assert.Contains(
+                log.ErrorMessages,
+                message => message.Contains(
+                    "Socket 服务端启动失败",
+                    StringComparison.Ordinal));
+        }
+        finally
+        {
+            occupiedListener.Stop();
+        }
+    }
+
+    [Fact]
+    public async Task Server_CanStartAndStopTenTimesWithoutBlocking()
+    {
+        var port = GetAvailablePort();
+        var log = new RecordingLogService();
+        await using var service = new LegacySocketServerService(log);
+
+        for (var iteration = 0; iteration < 10; iteration++)
+        {
+            var started = await service.StartAsync(
+                CreateOptions(port),
+                CancellationToken.None);
+            Assert.True(
+                started,
+                $"Iteration {iteration}: "
+                + string.Join(" | ", log.ErrorMessages));
+            Assert.True(service.IsRunning);
+
+            await service.StopAsync(CancellationToken.None)
+                .WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.False(service.IsRunning);
+        }
+    }
+
+    [Fact]
+    public async Task DevicePluginLifecycle_StopsSocketServer()
+    {
+        var port = GetAvailablePort();
+        var plugin = new DevicePluginType();
+
+        Assert.True(await plugin.StartSocketServerAsync(
+            CreateOptions(port),
+            CancellationToken.None));
+        Assert.NotNull(plugin.SocketServerService);
+        Assert.True(plugin.SocketServerService.IsRunning);
+
+        await plugin.StopAsync();
+
+        Assert.False(plugin.SocketServerService.IsRunning);
+    }
+
+    [Fact]
+    public async Task DeployedPlugin_CanStartSocketAndSerializeInPluginLoadContext()
+    {
+        var sourcePackageDirectory = Path.Combine(
+            AppContext.BaseDirectory,
+            "Plugins",
+            "DevicePlugin");
+        var temporaryRoot = Directory.CreateTempSubdirectory(
+            "121MES.DevicePlugin.");
+        var isolatedPackageDirectory = Directory.CreateDirectory(
+            Path.Combine(temporaryRoot.FullName, "DevicePlugin"));
+
+        foreach (var sourceFile in Directory.EnumerateFiles(
+            sourcePackageDirectory))
+        {
+            File.Copy(
+                sourceFile,
+                Path.Combine(
+                    isolatedPackageDirectory.FullName,
+                    Path.GetFileName(sourceFile)));
+        }
+
+        var log = new RecordingLogService();
+        var manager = new PluginManager(
+            log,
+            temporaryRoot.FullName,
+            new TestPluginContext());
+        IPlugin? plugin = null;
+        var pluginStarted = false;
+
+        try
+        {
+            manager.LoadPlugins();
+            plugin = manager.GetPluginById("device.plugin");
+            Assert.NotNull(plugin);
+
+            using var timeout = new CancellationTokenSource(
+                TimeSpan.FromSeconds(5));
+            Assert.True(await manager.StartPluginAsync(
+                plugin.Id,
+                timeout.Token));
+            pluginStarted = true;
+
+            var pluginType = plugin.GetType();
+            var pluginAssembly = pluginType.Assembly;
+            var optionsType = pluginAssembly.GetType(
+                "Mes121.DevicePlugin.Socket.SocketServerOptions",
+                throwOnError: true)!;
+            var options = Activator.CreateInstance(optionsType)!;
+            optionsType.GetProperty("ListenIp")!.SetValue(
+                options,
+                "127.0.0.1");
+            optionsType.GetProperty("Port")!.SetValue(
+                options,
+                GetAvailablePort());
+
+            var startMethod = pluginType.GetMethod(
+                "StartSocketServerAsync",
+                [optionsType, typeof(CancellationToken)])!;
+            var startTask = (Task<bool>)startMethod.Invoke(
+                plugin,
+                [options, timeout.Token])!;
+            Assert.True(await startTask.WaitAsync(timeout.Token));
+
+            var socketAssembly = AssemblyLoadContext
+                .GetLoadContext(pluginAssembly)!
+                .LoadFromAssemblyName(new System.Reflection.AssemblyName(
+                    "MYSocket"));
+            var transferType = socketAssembly.GetType(
+                "MYSocket.SocketTransferDataKit",
+                throwOnError: true)!;
+            var transferData = Activator.CreateInstance(transferType)!;
+            transferType.GetField("DeviceID")!.SetValue(
+                transferData,
+                99);
+
+            var serviceProperty = pluginType.GetProperty(
+                "SocketServerService")!;
+            var service = serviceProperty.GetValue(plugin)!;
+            Assert.NotNull(service);
+
+            var sendMethod = service.GetType().GetMethod(
+                "SendAsync",
+                [transferType, typeof(CancellationToken)])!;
+            var sendTask = (Task<bool>)sendMethod.Invoke(
+                service,
+                [transferData, timeout.Token])!;
+            Assert.True(await sendTask.WaitAsync(timeout.Token));
+        }
+        finally
+        {
+            if (pluginStarted && plugin is not null)
+            {
+                Assert.True(await manager.StopPluginAsync(plugin.Id));
+            }
+
+            try
+            {
+                temporaryRoot.Delete(recursive: true);
+            }
+            catch
+            {
+                // 非收集式插件加载上下文可能暂时保留对临时 DLL 的引用。
+            }
+        }
+    }
+
+    private static SocketServerOptions CreateOptions(int port)
+        => new()
+        {
+            ListenIp = "127.0.0.1",
+            Port = port,
+            MaxClientNum = 10,
+            ClientStatePollInterval = TimeSpan.FromMilliseconds(20)
+        };
+
+    private static int GetAvailablePort()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, port: 0);
+        listener.Start();
+
+        try
+        {
+            return ((IPEndPoint)listener.LocalEndpoint).Port;
+        }
+        finally
+        {
+            listener.Stop();
+        }
+    }
+
+    private static async Task<byte[]> ReadExactlyAsync(
+        NetworkStream stream,
+        int length,
+        CancellationToken cancellationToken)
+    {
+        var buffer = new byte[length];
+        var offset = 0;
+
+        while (offset < buffer.Length)
+        {
+            var count = await stream.ReadAsync(
+                buffer.AsMemory(offset),
+                cancellationToken);
+            if (count == 0)
+            {
+                throw new EndOfStreamException(
+                    "Socket 客户端在读取完整数据包前已断开。");
+            }
+
+            offset += count;
+        }
+
+        return buffer;
+    }
+
+    private sealed class TestPluginContext : IPluginContext
+    {
+        public void LogInfo(string message)
+        {
+        }
+
+        public void LogError(string message, Exception? exception = null)
+        {
+        }
+
+        public string? GetConfig(string key) => null;
+
+        public void SaveConfig(string key, string value)
+        {
+        }
+    }
+}

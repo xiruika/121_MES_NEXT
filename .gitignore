@@ -11,6 +11,9 @@ obj/
 TestResults/
 *.binlog
 
+# Local migration output and original configuration backups
+artifacts/
+
 # Binary files
 *.exe
 *.dll
