@@ -40,6 +40,171 @@ public sealed class PlcPortTests
     }
 
     [Fact]
+    public async Task ProcessCycle_SkipsDisabledUnitsAndPreservesOrder()
+    {
+        var calls = new List<string>();
+        var first = new RecordingCommunicationUnit("First", calls);
+        var disabled = new RecordingCommunicationUnit("Disabled", calls)
+        {
+            IsEnabled = false
+        };
+        var last = new RecordingCommunicationUnit("Last", calls);
+        var factory = new FakePlcClientFactory();
+        var log = new RecordingLogService();
+        await using var manager = CreateManager(factory, log);
+        var port = manager.RegisterPort(
+            CreateOptions(PlcPortKind.Signal),
+            [first, disabled, last]);
+
+        Assert.True(await port.ConnectAsync(CancellationToken.None));
+        await port.ProcessCycleAsync(CancellationToken.None);
+
+        Assert.Equal(
+            ["execute:First", "execute:Last"],
+            calls);
+
+        calls.Clear();
+        disabled.IsEnabled = true;
+
+        await port.ProcessCycleAsync(CancellationToken.None);
+
+        Assert.Equal(
+            ["execute:First", "execute:Disabled", "execute:Last"],
+            calls);
+    }
+
+    [Fact]
+    public async Task ProcessCycle_DisabledUnitStillProcessesQueuedWrite()
+    {
+        var calls = new List<string>();
+        var unit = new RecordingCommunicationUnit("Disabled", calls)
+        {
+            IsEnabled = false
+        };
+        var factory = new FakePlcClientFactory();
+        var log = new RecordingLogService();
+        await using var manager = CreateManager(factory, log);
+        var port = manager.RegisterPort(
+            CreateOptions(PlcPortKind.Signal),
+            [unit]);
+
+        Assert.True(await port.ConnectAsync(CancellationToken.None));
+        port.QueueWrite(unit, "1", ["barcode"]);
+
+        await port.ProcessCycleAsync(CancellationToken.None);
+
+        Assert.Equal(
+            ["write:Disabled:1"],
+            calls);
+    }
+
+    [Fact]
+    public async Task ProcessCycle_UnitExceptionStopsCurrentCycle()
+    {
+        var secondExecution = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var throwingUnit = new ThrowOnceCommunicationUnit(secondExecution);
+        var calls = new List<string>();
+        var followingUnit = new RecordingCommunicationUnit(
+            "Following",
+            calls);
+        var factory = new FakePlcClientFactory();
+        var log = new RecordingLogService();
+        await using var manager = CreateManager(factory, log);
+        var port = manager.RegisterPort(
+            CreateOptions(PlcPortKind.Signal),
+            [throwingUnit, followingUnit]);
+
+        Assert.True(await port.ConnectAsync(CancellationToken.None));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => port.ProcessCycleAsync(CancellationToken.None));
+
+        Assert.Empty(calls);
+        Assert.Equal(ComUnitRuntimeState.Faulted, throwingUnit.State);
+
+        await port.ProcessCycleAsync(CancellationToken.None);
+
+        await secondExecution.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal(["execute:Following"], calls);
+    }
+
+    [Fact]
+    public async Task RegisterPort_RejectsDuplicateCommunicationUnitKeys()
+    {
+        var calls = new List<string>();
+        var first = new RecordingCommunicationUnit(
+            "First",
+            calls,
+            key: "same");
+        var duplicate = new RecordingCommunicationUnit(
+            "Duplicate",
+            calls,
+            key: "same");
+        var factory = new FakePlcClientFactory();
+        var log = new RecordingLogService();
+        await using var manager = CreateManager(factory, log);
+
+        var exception = Assert.Throws<ArgumentException>(
+            () => manager.RegisterPort(
+                CreateOptions(PlcPortKind.Signal),
+                [first, duplicate]));
+
+        Assert.Contains("same", exception.Message, StringComparison.Ordinal);
+        Assert.Empty(manager.GetStates());
+    }
+
+    [Fact]
+    public async Task Dispose_StopsCommunicationUnitsInRegistrationOrder()
+    {
+        var calls = new List<string>();
+        var first = new RecordingCommunicationUnit("First", calls);
+        var last = new RecordingCommunicationUnit("Last", calls);
+        var factory = new FakePlcClientFactory();
+        var log = new RecordingLogService();
+        var manager = CreateManager(factory, log);
+        manager.RegisterPort(
+            CreateOptions(PlcPortKind.Signal),
+            [first, last]);
+
+        await manager.DisposeAsync();
+
+        Assert.Equal(
+            ["stop:First", "stop:Last"],
+            calls);
+    }
+
+    [Fact]
+    public async Task Dispose_ContinuesOtherPortsWhenOnePortStopFails()
+    {
+        var calls = new List<string>();
+        var failing = new FailingStopCommunicationUnit();
+        var following = new RecordingCommunicationUnit("Following", calls);
+        var factory = new FakePlcClientFactory();
+        var log = new RecordingLogService();
+        var manager = CreateManager(factory, log);
+        manager.RegisterPort(
+            CreateOptions(
+                PlcPortKind.Signal,
+                name: "SignalPort"),
+            [failing]);
+        manager.RegisterPort(
+            CreateOptions(
+                PlcPortKind.Mes,
+                name: "MesPort"),
+            [following]);
+
+        var exception = await Assert.ThrowsAsync<AggregateException>(
+            () => manager.DisposeAsync().AsTask());
+
+        Assert.Contains(
+            "PLC 端口管理器释放未完成",
+            exception.Message,
+            StringComparison.Ordinal);
+        Assert.Equal(["stop:Following"], calls);
+    }
+
+    [Fact]
     public async Task ProcessCycle_SerializesExecuteAndQueuedWriteForSameUnit()
     {
         var unit = new ConcurrencyProbeCommunicationUnit("Serialized");
@@ -340,6 +505,25 @@ public sealed class PlcPortTests
             string[] data,
             CancellationToken cancellationToken)
             => ValueTask.CompletedTask;
+    }
+
+    private sealed class FailingStopCommunicationUnit()
+        : ComUnit("failingStop", "FailingStop")
+    {
+        protected override ValueTask ExecuteCoreAsync(
+            CancellationToken cancellationToken)
+            => ValueTask.CompletedTask;
+
+        protected override ValueTask WriteCoreAsync(
+            string result,
+            string[] data,
+            CancellationToken cancellationToken)
+            => ValueTask.CompletedTask;
+
+        protected override ValueTask StopCoreAsync(
+            CancellationToken cancellationToken)
+            => ValueTask.FromException(
+                new InvalidOperationException("模拟通讯单元停止异常"));
     }
 
     private sealed class CountingCommunicationUnit()

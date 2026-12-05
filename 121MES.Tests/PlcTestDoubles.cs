@@ -259,8 +259,9 @@ internal sealed class RecordingCommunicationUnit : ComUnit
 
     public RecordingCommunicationUnit(
         string name,
-        List<string> calls)
-        : base($"recording.{name}", name)
+        List<string> calls,
+        string? key = null)
+        : base(key ?? $"recording.{name}", name)
     {
         _calls = calls;
     }
@@ -280,6 +281,14 @@ internal sealed class RecordingCommunicationUnit : ComUnit
     {
         cancellationToken.ThrowIfCancellationRequested();
         _calls.Add($"write:{Name}:{result}");
+        return ValueTask.CompletedTask;
+    }
+
+    protected override ValueTask StopCoreAsync(
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        _calls.Add($"stop:{Name}");
         return ValueTask.CompletedTask;
     }
 }

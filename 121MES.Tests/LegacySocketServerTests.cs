@@ -37,7 +37,7 @@ public sealed class LegacySocketServerTests
     {
         var port = GetAvailablePort();
         var log = new RecordingLogService();
-        await using var service = new LegacySocketServerService(log);
+        await using var service = new SocketServerService(log);
 
         var connected = new TaskCompletionSource<
             SocketClientConnectionChangedEventArgs>(
@@ -61,9 +61,10 @@ public sealed class LegacySocketServerTests
         };
         service.DataReceived += (_, eventArgs) =>
         {
-            if (eventArgs.Data.DeviceID == 42)
+            if (eventArgs.Data is SocketTransferDataKit data
+                && data.DeviceID == 42)
             {
-                received.TrySetResult(eventArgs.Data);
+                received.TrySetResult(data);
             }
         };
 
@@ -116,7 +117,7 @@ public sealed class LegacySocketServerTests
     {
         var port = GetAvailablePort();
         var log = new RecordingLogService();
-        await using var service = new LegacySocketServerService(log);
+        await using var service = new SocketServerService(log);
         var secondPacket = new TaskCompletionSource(
             TaskCreationOptions.RunContinuationsAsynchronously);
         var packetCount = 0;
@@ -260,11 +261,19 @@ public sealed class LegacySocketServerTests
             CreateOptions(port),
             CancellationToken.None));
 
-        var monitorField = typeof(LegacySocketServerService).GetField(
-            "_monitorTask",
+        var monitorField = typeof(SocketServerService).GetField(
+            "_clientMonitor",
             BindingFlags.Instance | BindingFlags.NonPublic);
+        var monitor = monitorField?.GetValue(service)
+            ?? throw new InvalidOperationException(
+                "找不到 Socket 客户端状态监视器。");
+        var monitorTaskProperty = monitor.GetType().GetProperty(
+            "MonitorTask",
+            BindingFlags.Instance | BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException(
+                "找不到 Socket 客户端状态监控任务。");
         var monitorTask = Assert.IsAssignableFrom<Task>(
-            monitorField?.GetValue(service));
+            monitorTaskProperty.GetValue(monitor));
         Assert.False(monitorTask.IsCompleted);
 
         await service.StopAsync(CancellationToken.None);
@@ -361,13 +370,19 @@ public sealed class LegacySocketServerTests
         await service.DisposeAsync();
 
         Assert.Null(
-            GetEventField(nameof(service.ClientConnectionChanged))
+            GetEventField(
+                    typeof(SocketServerService),
+                    nameof(service.ClientConnectionChanged))
                 .GetValue(service));
         Assert.Null(
-            GetEventField(nameof(service.DataReceived))
+            GetEventField(
+                    typeof(LegacySocketServerService),
+                    nameof(service.DataReceived))
                 .GetValue(service));
         Assert.Null(
-            GetEventField(nameof(service.MessageReceived))
+            GetEventField(
+                    typeof(SocketServerService),
+                    nameof(service.MessageReceived))
                 .GetValue(service));
     }
 
@@ -519,8 +534,10 @@ public sealed class LegacySocketServerTests
         }
     }
 
-    private static FieldInfo GetEventField(string eventName)
-        => typeof(LegacySocketServerService).GetField(
+    private static FieldInfo GetEventField(
+        Type serviceType,
+        string eventName)
+        => serviceType.GetField(
                 eventName,
                 BindingFlags.Instance | BindingFlags.NonPublic)
             ?? throw new InvalidOperationException(

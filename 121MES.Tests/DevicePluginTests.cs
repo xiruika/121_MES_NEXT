@@ -94,7 +94,7 @@ public sealed class DevicePluginTests
     }
 
     [Fact]
-    public async Task DevicePlugin_StartFailure_StopsPreviouslyStartedSocket()
+    public async Task DevicePlugin_StartFailure_DoesNotStopIndependentSocket()
     {
         var plugin = new DevicePluginType();
         using var startupCancellation = new CancellationTokenSource();
@@ -119,8 +119,9 @@ public sealed class DevicePluginTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
             () => plugin.StartAsync(startupCancellation.Token));
 
-        Assert.False(plugin.SocketServerService?.IsRunning);
+        Assert.True(plugin.SocketServerService?.IsRunning);
         await plugin.StopAsync();
+        Assert.False(plugin.SocketServerService?.IsRunning);
     }
 
     [Fact]

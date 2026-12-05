@@ -21,7 +21,7 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "121.Plugins", "121.Plugins"
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "02.Device", "02.Device", "{4B3E0D75-E799-EF33-06F6-080D9AF61F10}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "121MES.DevicePlugin", "121.Plugins\02.Device\121MES.DevicePlugin\121MES.DevicePlugin.csproj", "{67FB4887-F2C8-4D00-8459-8E0A0087ABB6}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "121MES.DevicePlugin", "121.Plugins\02.Device\121MES.DevicePlugin.csproj", "{67FB4887-F2C8-4D00-8459-8E0A0087ABB6}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
