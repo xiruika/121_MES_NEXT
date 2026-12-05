@@ -1,0 +1,42 @@
+{
+  "interfaceName": "InboundCheckAndData",
+  "dataSource": "LegacySourceDerived",
+  "evidenceTime": "2026-12-05",
+  "isRealCapture": false,
+  "captureStatus": "SourceDerived",
+  "sourceLocations": [
+    "MesMoudle/MesInterface.cs:281-287",
+    "MesMoudle/MesParamSet.cs:770-814",
+    "MESAPP/MainForm.cs:4363-4416",
+    "MESAPP/MainForm.cs:4582-4622",
+    "MESAPP/MainForm.cs:6702-6730"
+  ],
+  "requestJson": {
+    "eventType": "E",
+    "factoryNo": "<factoryNo>",
+    "workShopSection": "<workShopSection>",
+    "lineName": "<lineName>",
+    "transId": "<yyyyMMddHHmmssfff + 5-digit-random>",
+    "eventTime": "<yyyy-MM-dd HH:mm:ss>",
+    "eventUser": "<operate-name-or-machine-no>",
+    "machineNo": "<machineNo>",
+    "cavity": "",
+    "wipOrderNo": "<wip-order-no>",
+    "oprSequenceNo": "<operation-sequence-no>",
+    "isFirstProcess": "1",
+    "inSnType": "C1",
+    "container": "",
+    "serialnoList": [
+      {
+        "serialno": "<serialno>"
+      }
+    ]
+  },
+  "responseJson": null,
+  "responseUnavailableReason": "No real MES capture was found. null is intentional and is not a fabricated MES result.",
+  "redactions": [],
+  "fixtureNotes": [
+    "The response collection is named serialNoList with an uppercase N.",
+    "The nested productParameter and equipmentParameter arrays use ObtainProductParamDataKit."
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "interfaceName": "FeedingReport",
+  "dataSource": "LegacySourceDerived",
+  "evidenceTime": "2026-12-05",
+  "isRealCapture": false,
+  "captureStatus": "SourceDerived",
+  "sourceLocations": [
+    "MesMoudle/MesInterface.cs:159-165",
+    "MesMoudle/MesParamSet.cs:636-654",
+    "MESAPP/MainForm.cs:4833-4868",
+    "MESAPP/MainForm.cs:5127-5173"
+  ],
+  "requestJson": {
+    "eventType": "E",
+    "factoryNo": "<factoryNo>",
+    "workShopSection": "<workShopSection>",
+    "lineName": "<lineName>",
+    "transId": "<yyyyMMddHHmmssfff + 5-digit-random>",
+    "eventTime": "<yyyy-MM-dd HH:mm:ss>",
+    "eventUser": "<operate-name-or-machine-no>",
+    "machineNo": "<machineNo>",
+    "labelno": "<material-label-no>",
+    "qty": null
+  },
+  "responseJson": null,
+  "responseUnavailableReason": "No real MES capture was found. null is intentional and is not a fabricated MES result.",
+  "redactions": [],
+  "fixtureNotes": [
+    "qty is null because the automatic scan path leaves FeedingReportDataKit.qty unassigned.",
+    "The FeedingReport_Click path explicitly sends qty as an empty string."
+  ]
+}

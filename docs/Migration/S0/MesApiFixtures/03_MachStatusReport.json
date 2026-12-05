@@ -1,0 +1,31 @@
+{
+  "interfaceName": "MachStatusReport",
+  "dataSource": "LegacySourceDerived",
+  "evidenceTime": "2026-12-05",
+  "isRealCapture": false,
+  "captureStatus": "SourceDerived",
+  "sourceLocations": [
+    "MesMoudle/MesInterface.cs:143-149",
+    "MesMoudle/MesParamSet.cs:616-620",
+    "MESAPP/MainForm.cs:3797-3835",
+    "MESAPP/MainForm.cs:6140-6158"
+  ],
+  "requestJson": {
+    "eventType": "E",
+    "factoryNo": "<factoryNo>",
+    "workShopSection": "<workShopSection>",
+    "lineName": "<lineName>",
+    "transId": "<yyyyMMddHHmmssfff + 5-digit-random>",
+    "eventTime": "<yyyy-MM-dd HH:mm:ss>",
+    "eventUser": "<operate-name-or-machine-no>",
+    "machineNo": "<machineNo>",
+    "status": "1"
+  },
+  "responseJson": null,
+  "responseUnavailableReason": "No real MES capture was found. null is intentional and is not a fabricated MES result.",
+  "redactions": [],
+  "fixtureNotes": [
+    "status is shown as the legacy documented running-state value 1.",
+    "The response entity has only MesResponseDataKit fields."
+  ]
+}

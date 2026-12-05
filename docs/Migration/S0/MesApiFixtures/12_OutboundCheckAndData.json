@@ -1,0 +1,65 @@
+{
+  "interfaceName": "OutboundCheckAndData",
+  "dataSource": "LegacySourceDerived",
+  "evidenceTime": "2026-12-05",
+  "isRealCapture": false,
+  "captureStatus": "SourceDerived",
+  "sourceLocations": [
+    "MesMoudle/MesInterface.cs:289-295",
+    "MesMoudle/MesParamSet.cs:816-898",
+    "MESAPP/MainForm.cs:4420-4543",
+    "MESAPP/MainForm.cs:4582-4651",
+    "MESAPP/MainForm.cs:6617-6661"
+  ],
+  "requestJson": {
+    "eventType": "E",
+    "factoryNo": "<factoryNo>",
+    "workShopSection": "<workShopSection>",
+    "lineName": "<lineName>",
+    "transId": "<yyyyMMddHHmmssfff + 5-digit-random>",
+    "eventTime": "<yyyy-MM-dd HH:mm:ss>",
+    "eventUser": "<operate-name-or-machine-no>",
+    "machineNo": "<machineNo>",
+    "wipOrderNo": "<wip-order-no>",
+    "oprSequenceNo": "<operation-sequence-no>",
+    "isFirstProcess": "1",
+    "outSnType": "C1",
+    "oprType": "",
+    "container": "",
+    "serialnoList": [
+      {
+        "serialno": "<serialno>",
+        "ProductionMode": "<production-mode>",
+        "inboundDate": "",
+        "outBoundDate": "<yyyy-MM-dd HH:mm:ss>",
+        "gear": null,
+        "traceabilityLevel": [],
+        "ProductConsume": [
+          {
+            "labelNumber": "<material-label-no>",
+            "precisionCode": null,
+            "qty": "1",
+            "isConsumed": "0"
+          }
+        ],
+        "reasonList": null,
+        "productParam": [
+          {
+            "parameterCode": "<parameter-code>",
+            "TextValue": "<parameter-value>",
+            "parameterResults": "0",
+            "seq": "1"
+          }
+        ]
+      }
+    ]
+  },
+  "responseJson": null,
+  "responseUnavailableReason": "No real MES capture was found. null is intentional and is not a fabricated MES result.",
+  "redactions": [],
+  "fixtureNotes": [
+    "Field casing is preserved exactly, including ProductionMode, ProductConsume and TextValue.",
+    "reasonList is nullable; a non-NG fixture uses null.",
+    "The response entity has only MesResponseDataKit fields."
+  ]
+}

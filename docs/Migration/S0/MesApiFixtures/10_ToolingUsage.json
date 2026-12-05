@@ -1,0 +1,36 @@
+{
+  "interfaceName": "ToolingUsage",
+  "dataSource": "LegacySourceDerived",
+  "evidenceTime": "2026-12-05",
+  "isRealCapture": false,
+  "captureStatus": "SourceDerived",
+  "sourceLocations": [
+    "MesMoudle/MesInterface.cs:273-279",
+    "MesMoudle/MesParamSet.cs:756-768",
+    "MESAPP/MainForm.cs:3975-4054",
+    "MESAPP/MainForm.cs:6285-6309"
+  ],
+  "requestJson": {
+    "eventType": "E",
+    "factoryNo": "<factoryNo>",
+    "workShopSection": "<workShopSection>",
+    "lineName": "<lineName>",
+    "transId": "<yyyyMMddHHmmssfff + 5-digit-random>",
+    "eventTime": "<yyyy-MM-dd HH:mm:ss>",
+    "eventUser": "<operate-name-or-machine-no>",
+    "machineNo": "<machineNo>",
+    "partsNoList": [
+      {
+        "partsNo": "<tooling-code>",
+        "useTimes": "<usage-count>"
+      }
+    ]
+  },
+  "responseJson": null,
+  "responseUnavailableReason": "No real MES capture was found. null is intentional and is not a fabricated MES result.",
+  "redactions": [],
+  "fixtureNotes": [
+    "ToolingUsageMapDataKit contains only partsNo and useTimes.",
+    "The response entity has only MesResponseDataKit fields."
+  ]
+}

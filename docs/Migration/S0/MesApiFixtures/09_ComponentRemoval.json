@@ -1,0 +1,36 @@
+{
+  "interfaceName": "ComponentRemoval",
+  "dataSource": "LegacySourceDerived",
+  "evidenceTime": "2026-12-05",
+  "isRealCapture": false,
+  "captureStatus": "SourceDerived",
+  "sourceLocations": [
+    "MesMoudle/MesInterface.cs:265-271",
+    "MesMoudle/MesParamSet.cs:740-754",
+    "MESAPP/MainForm.cs:3975-4054",
+    "MESAPP/MainForm.cs:6161-6186"
+  ],
+  "requestJson": {
+    "eventType": "E",
+    "factoryNo": "<factoryNo>",
+    "workShopSection": "<workShopSection>",
+    "lineName": "<lineName>",
+    "transId": "<yyyyMMddHHmmssfff + 5-digit-random>",
+    "eventTime": "<yyyy-MM-dd HH:mm:ss>",
+    "eventUser": "<operate-name-or-machine-no>",
+    "machineNo": "<machineNo>",
+    "partsNoList": [
+      {
+        "location": "NA",
+        "partsNo": "<component-code>",
+        "status": "<component-status>"
+      }
+    ]
+  },
+  "responseJson": null,
+  "responseUnavailableReason": "No real MES capture was found. null is intentional and is not a fabricated MES result.",
+  "redactions": [],
+  "fixtureNotes": [
+    "The response entity has only MesResponseDataKit fields."
+  ]
+}

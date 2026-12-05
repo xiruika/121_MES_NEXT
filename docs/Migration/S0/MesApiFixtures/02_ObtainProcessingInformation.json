@@ -1,0 +1,29 @@
+{
+  "interfaceName": "ObtainProcessingInformation",
+  "dataSource": "LegacySourceDerived",
+  "evidenceTime": "2026-12-05",
+  "isRealCapture": false,
+  "captureStatus": "SourceDerived",
+  "sourceLocations": [
+    "MesMoudle/MesInterface.cs:135-141",
+    "MesMoudle/MesParamSet.cs:347-614",
+    "MESAPP/MainForm.cs:5735-5758"
+  ],
+  "requestJson": {
+    "eventType": "E",
+    "factoryNo": "<factoryNo>",
+    "workShopSection": "<workShopSection>",
+    "lineName": "<lineName>",
+    "transId": "<yyyyMMddHHmmssfff + 5-digit-random>",
+    "eventTime": "<yyyy-MM-dd HH:mm:ss>",
+    "eventUser": "<operate-name-or-machine-no>",
+    "machineNo": "<machineNo>"
+  },
+  "responseJson": null,
+  "responseUnavailableReason": "No real MES capture was found. null is intentional and is not a fabricated MES result.",
+  "redactions": [],
+  "fixtureNotes": [
+    "ObtainProcessingInfoDataKit has no fields beyond MesRequestDataKit.",
+    "The response entity is ObtainProceInfoResponseDataKit; its field hierarchy is documented in MesApiContract.md."
+  ]
+}

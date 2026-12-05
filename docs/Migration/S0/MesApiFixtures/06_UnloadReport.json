@@ -1,0 +1,33 @@
+{
+  "interfaceName": "UnloadReport",
+  "dataSource": "LegacySourceDerived",
+  "evidenceTime": "2026-12-05",
+  "isRealCapture": false,
+  "captureStatus": "SourceDerived",
+  "sourceLocations": [
+    "MesMoudle/MesInterface.cs:167-173",
+    "MesMoudle/MesParamSet.cs:656-664",
+    "MESAPP/MainForm.cs:3975-4054",
+    "MESAPP/MainForm.cs:6114-6137"
+  ],
+  "requestJson": {
+    "eventType": "E",
+    "factoryNo": "<factoryNo>",
+    "workShopSection": "<workShopSection>",
+    "lineName": "<lineName>",
+    "transId": "<yyyyMMddHHmmssfff + 5-digit-random>",
+    "eventTime": "<yyyy-MM-dd HH:mm:ss>",
+    "eventUser": "<operate-name-or-machine-no>",
+    "machineNo": "<machineNo>",
+    "labelno": "<material-label-no>",
+    "remainingQty": "1.00",
+    "isconsumption": "2"
+  },
+  "responseJson": null,
+  "responseUnavailableReason": "No real MES capture was found. null is intentional and is not a fabricated MES result.",
+  "redactions": [],
+  "fixtureNotes": [
+    "remainingQty is represented by a non-negative example so isconsumption=2 follows the legacy logic.",
+    "The response entity has only MesResponseDataKit fields."
+  ]
+}

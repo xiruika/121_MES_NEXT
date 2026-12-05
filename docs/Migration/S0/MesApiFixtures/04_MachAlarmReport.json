@@ -1,0 +1,36 @@
+{
+  "interfaceName": "MachAlarmReport",
+  "dataSource": "LegacySourceDerived",
+  "evidenceTime": "2026-12-05",
+  "isRealCapture": false,
+  "captureStatus": "SourceDerived",
+  "sourceLocations": [
+    "MesMoudle/MesInterface.cs:151-157",
+    "MesMoudle/MesParamSet.cs:622-634",
+    "MESAPP/MainForm.cs:3838-3876",
+    "MESAPP/MainForm.cs:6733-6757"
+  ],
+  "requestJson": {
+    "eventType": "E",
+    "factoryNo": "<factoryNo>",
+    "workShopSection": "<workShopSection>",
+    "lineName": "<lineName>",
+    "transId": "<yyyyMMddHHmmssfff + 5-digit-random>",
+    "eventTime": "<yyyy-MM-dd HH:mm:ss>",
+    "eventUser": "<operate-name-or-machine-no>",
+    "machineNo": "<machineNo>",
+    "alarmList": [
+      {
+        "alarmCode": "<plc-alarm-address>",
+        "status": "1"
+      }
+    ]
+  },
+  "responseJson": null,
+  "responseUnavailableReason": "No real MES capture was found. null is intentional and is not a fabricated MES result.",
+  "redactions": [],
+  "fixtureNotes": [
+    "status=1 corresponds to a rising-edge alarm; status=2 corresponds to alarm clear.",
+    "The response entity has only MesResponseDataKit fields."
+  ]
+}

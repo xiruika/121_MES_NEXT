@@ -1,0 +1,38 @@
+{
+  "interfaceName": "ComponentInstallation",
+  "dataSource": "LegacySourceDerived",
+  "evidenceTime": "2026-12-05",
+  "isRealCapture": false,
+  "captureStatus": "SourceDerived",
+  "sourceLocations": [
+    "MesMoudle/MesInterface.cs:257-263",
+    "MesMoudle/MesParamSet.cs:702-738",
+    "MESAPP/MainForm.cs:4199-4285",
+    "MESAPP/MainForm.cs:4670-4831",
+    "MESAPP/MainForm.cs:5289-5375"
+  ],
+  "requestJson": {
+    "eventType": "E",
+    "factoryNo": "<factoryNo>",
+    "workShopSection": "<workShopSection>",
+    "lineName": "<lineName>",
+    "transId": "<yyyyMMddHHmmssfff + 5-digit-random>",
+    "eventTime": "<yyyy-MM-dd HH:mm:ss>",
+    "eventUser": "<operate-name-or-machine-no>",
+    "machineNo": "<machineNo>",
+    "partsNoList": [
+      {
+        "location": "NA",
+        "partsNo": "<component-code>",
+        "quantity": "1"
+      }
+    ]
+  },
+  "responseJson": null,
+  "responseUnavailableReason": "No real MES capture was found. null is intentional and is not a fabricated MES result.",
+  "redactions": [],
+  "fixtureNotes": [
+    "The response expects partsNoList[] fields productno, productName, maxQty, alertQty and usedQty in addition to partsNo.",
+    "No response values are synthesized."
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "interfaceName": "UserLoginVerify",
+  "dataSource": "LegacySourceDerived",
+  "evidenceTime": "2026-12-05",
+  "isRealCapture": false,
+  "captureStatus": "SourceDerived",
+  "sourceLocations": [
+    "MesMoudle/MesInterface.cs:127-133",
+    "MesMoudle/MesParamSet.cs:329-345",
+    "MESAPP/MainForm.cs:5653-5705"
+  ],
+  "requestJson": {
+    "eventType": "E",
+    "factoryNo": "<factoryNo>",
+    "workShopSection": "<workShopSection>",
+    "lineName": "<lineName>",
+    "transId": "<yyyyMMddHHmmssfff + 5-digit-random>",
+    "eventTime": "<yyyy-MM-dd HH:mm:ss>",
+    "eventUser": "<operate-name-or-machine-no>",
+    "machineNo": "<machineNo>",
+    "checkType": "P",
+    "userId": "<employee-id>",
+    "password": "<redacted>",
+    "productionMode": "<production-mode>"
+  },
+  "responseJson": null,
+  "responseUnavailableReason": "No real MES capture was found. null is intentional and is not a fabricated MES result.",
+  "redactions": [
+    "userId",
+    "password"
+  ],
+  "fixtureNotes": [
+    "Request shape and JSON casing are derived from the legacy source model.",
+    "The P-mode password value was replaced with <redacted>.",
+    "The C-mode variant has password=null and checkType=C."
+  ]
+}
