@@ -1,3 +1,4 @@
+using System.Reflection;
 using Mes121.DevicePlugin.Plc;
 using Xunit;
 
@@ -29,41 +30,47 @@ public sealed class CommunicationUnitPollingTests
         };
         var log = new RecordingLogService();
         var timeProvider = new ManualTimeProvider();
+        var registeredUnits = new List<IPlcCommunicationUnit>();
         await using var manager = new PlcPortManager(
             factory,
             log,
             timeProvider);
 
-        var heartbeat = new ComUnit_HeartBeat(
-            client,
-            new ComUnit_HeartBeatOptions
-            {
-                Key = "heartbeat.order",
-                Address_Send =
-                    SimulatedAddress.Create("order.heartbeat"),
-                CycleTime = 250
-            },
-            timeProvider);
-        var acq = new ComUnit_AcqSignal(
-            client,
-            new ComUnit_AcqSignalOptions
-            {
-                Key = "acq.order",
-                Address_Acq =
-                    SimulatedAddress.Create("order.acq")
-            });
-        var scan = new ComUnit_ScanSignal(
-            client,
-            new ComUnit_ScanSignalOptions
-            {
-                Key = "scan.order",
-                Address_Acq =
-                    SimulatedAddress.Create("order.scan")
-            },
-            timeProvider);
         var port = manager.RegisterPort(
             CreateOptions(),
-            [heartbeat, acq, scan]);
+            portClient =>
+            {
+                Assert.Same(client, portClient);
+                var heartbeat = new ComUnit_HeartBeat(
+                    portClient,
+                    new ComUnit_HeartBeatOptions
+                    {
+                        Key = "heartbeat.order",
+                        Address_Send =
+                            SimulatedAddress.Create("order.heartbeat"),
+                        CycleTime = 250
+                    },
+                    timeProvider);
+                var acq = new ComUnit_AcqSignal(
+                    portClient,
+                    new ComUnit_AcqSignalOptions
+                    {
+                        Key = "acq.order",
+                        Address_Acq =
+                            SimulatedAddress.Create("order.acq")
+                    });
+                var scan = new ComUnit_ScanSignal(
+                    portClient,
+                    new ComUnit_ScanSignalOptions
+                    {
+                        Key = "scan.order",
+                        Address_Acq =
+                            SimulatedAddress.Create("order.scan")
+                    },
+                    timeProvider);
+                registeredUnits.AddRange([heartbeat, acq, scan]);
+                return registeredUnits;
+            });
 
         Assert.True(await port.ConnectAsync(CancellationToken.None));
         timeProvider.Advance(TimeSpan.FromMilliseconds(251));
@@ -76,6 +83,13 @@ public sealed class CommunicationUnitPollingTests
                 "read:order.scan"
             ],
             calls);
+        Assert.Single(factory.CreatedClients);
+        Assert.Same(client, factory.LastClient);
+        Assert.All(
+            registeredUnits,
+            unit => Assert.Same(client, GetInjectedClient(unit)));
+        Assert.Equal(1, client.WriteCount);
+        Assert.Equal(2, client.ReadCount);
     }
 
     [Fact]
@@ -88,17 +102,24 @@ public sealed class CommunicationUnitPollingTests
         };
         var log = new RecordingLogService();
         await using var manager = new PlcPortManager(factory, log);
-        var unit = new ComUnit_AcqSignal(
-            client,
-            new ComUnit_AcqSignalOptions
-            {
-                Key = "acq.disconnected",
-                Address_Acq =
-                    SimulatedAddress.Create("disconnected.acq")
-            });
         var port = manager.RegisterPort(
             CreateOptions("DisconnectedPort"),
-            [unit]);
+            portClient =>
+            {
+                Assert.Same(client, portClient);
+                return
+                [
+                    new ComUnit_AcqSignal(
+                        portClient,
+                        new ComUnit_AcqSignalOptions
+                        {
+                            Key = "acq.disconnected",
+                            Address_Acq =
+                                SimulatedAddress.Create(
+                                    "disconnected.acq")
+                        })
+                ];
+            });
 
         Assert.True(await port.ConnectAsync(CancellationToken.None));
         client.IsConnected = false;
@@ -107,6 +128,75 @@ public sealed class CommunicationUnitPollingTests
 
         Assert.Equal(0, client.ReadCount);
         Assert.Equal(0, client.WriteCount);
+    }
+
+    [Fact]
+    public async Task Polling_AfterStopAndStart_ReusesClientAndUnits()
+    {
+        IPlcClient? factoryClient = null;
+        FakePlcClient? createdClient = null;
+        var factory = new FakePlcClientFactory
+        {
+            ClientFactory = () =>
+            {
+                var client = new FakePlcClient
+                {
+                    ReadHandler = (_, _) =>
+                        Task.FromResult(
+                            new PlcReadResult(true, [0])),
+                    WriteHandler = (_, _, _) =>
+                        Task.FromResult(true)
+                };
+                factoryClient = client;
+                createdClient = client;
+                return client;
+            }
+        };
+        var log = new RecordingLogService();
+        await using var manager = new PlcPortManager(factory, log);
+        var port = manager.RegisterPort(
+            CreateOptions("RestartPort"),
+            client =>
+            {
+                Assert.Same(factoryClient, client);
+                return
+                [
+                    new ComUnit_AcqSignal(
+                        client,
+                        new ComUnit_AcqSignalOptions
+                        {
+                            Key = "acq.restart",
+                            Address_Acq =
+                                SimulatedAddress.Create(
+                                    "restart.acq")
+                        })
+                ];
+            });
+        var sharedClient = createdClient
+            ?? throw new InvalidOperationException(
+                "客户端未被创建。");
+
+        await manager.StartAsync(CancellationToken.None);
+        await WaitUntilAsync(() => sharedClient.ReadCount >= 1);
+        await manager.StopAsync(CancellationToken.None);
+
+        var readCountAfterStop = sharedClient.ReadCount;
+        await Task.Delay(TimeSpan.FromMilliseconds(50));
+
+        Assert.Equal(readCountAfterStop, sharedClient.ReadCount);
+        Assert.Equal(0, sharedClient.DisposeCount);
+        Assert.Equal(PlcConnectionState.Disconnected, port.State);
+
+        await manager.StartAsync(CancellationToken.None);
+        await WaitUntilAsync(
+            () => sharedClient.ReadCount > readCountAfterStop);
+
+        Assert.Same(factoryClient, sharedClient);
+        Assert.Single(factory.CreatedClients);
+        Assert.Equal(0, sharedClient.DisposeCount);
+        Assert.Equal(2, sharedClient.ConnectCount);
+
+        await manager.StopAsync(CancellationToken.None);
     }
 
     private static PlcPortOptions CreateOptions(
@@ -127,4 +217,31 @@ public sealed class CommunicationUnitPollingTests
             },
             PollInterval = PlcLegacyTiming.DefaultPollInterval
         };
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        var timeoutAt = DateTimeOffset.UtcNow
+            + TimeSpan.FromSeconds(2);
+
+        while (!condition())
+        {
+            if (DateTimeOffset.UtcNow >= timeoutAt)
+            {
+                throw new TimeoutException("等待 PLC 轮询状态超时。");
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(10))
+                .ConfigureAwait(false);
+        }
+    }
+
+    private static IPlcClient GetInjectedClient(
+        IPlcCommunicationUnit unit)
+    {
+        var field = unit.GetType().GetField(
+            "_client",
+            BindingFlags.Instance | BindingFlags.NonPublic);
+        return Assert.IsAssignableFrom<IPlcClient>(
+            field?.GetValue(unit));
+    }
 }

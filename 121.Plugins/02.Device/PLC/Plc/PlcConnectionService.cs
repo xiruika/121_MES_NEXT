@@ -16,7 +16,7 @@ public sealed class PlcConnectionService : IAsyncDisposable
 
 	private readonly SemaphoreSlim _operationGate = new SemaphoreSlim(1, 1);
 
-	private IPlcClient? _client;
+	private readonly IPlcClient _client;
 
 	private int _connectionRequested;
 
@@ -36,6 +36,8 @@ public sealed class PlcConnectionService : IAsyncDisposable
 
 	public int ReconnectAttempt => Volatile.Read(in _reconnectAttempt);
 
+	internal IPlcClient Client => _client;
+
 	public event EventHandler<PlcConnectionStateChangedEventArgs>? ConnectionStateChanged;
 
 	public event EventHandler<PlcClientMessageEventArgs>? ClientMessageReceived;
@@ -52,6 +54,7 @@ public sealed class PlcConnectionService : IAsyncDisposable
 		_clientFactory = clientFactory;
 		_logService = logService;
 		_timeProvider = timeProvider ?? TimeProvider.System;
+		_client = CreateClient();
 	}
 
 	public async Task<bool> ConnectAsync(CancellationToken cancellationToken)
@@ -69,7 +72,7 @@ public sealed class PlcConnectionService : IAsyncDisposable
 			}
 			catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
 			{
-				await ReleaseClientAsync().ConfigureAwait(continueOnCapturedContext: false);
+				await DisconnectClientAsync().ConfigureAwait(continueOnCapturedContext: false);
 				AddTransition(transitions, PlcConnectionState.Disconnected, null);
 				SafeLogInfo("端口连接已取消。");
 				throw;
@@ -78,7 +81,7 @@ public sealed class PlcConnectionService : IAsyncDisposable
 			{
 				AddTransition(transitions, PlcConnectionState.Faulted, exception);
 				SafeLogError("端口连接异常。", exception);
-				await ReleaseClientAsync().ConfigureAwait(continueOnCapturedContext: false);
+				await DisconnectClientAsync().ConfigureAwait(continueOnCapturedContext: false);
 			}
 			return connected;
 		}
@@ -98,7 +101,7 @@ public sealed class PlcConnectionService : IAsyncDisposable
 			if (State != PlcConnectionState.Disposed)
 			{
 				Volatile.Write(ref _connectionRequested, 0);
-				await ReleaseClientAsync().ConfigureAwait(continueOnCapturedContext: false);
+				await DisconnectClientAsync().ConfigureAwait(continueOnCapturedContext: false);
 				AddTransition(transitions, PlcConnectionState.Disconnected, null);
 			}
 		}
@@ -117,7 +120,7 @@ public sealed class PlcConnectionService : IAsyncDisposable
 		try
 		{
 			ThrowIfDisposed();
-			if (Volatile.Read(in _connectionRequested) == 0 || _client == null)
+			if (Volatile.Read(in _connectionRequested) == 0)
 			{
 				AddTransition(transitions, PlcConnectionState.Disconnected, null);
 				return false;
@@ -135,7 +138,7 @@ public sealed class PlcConnectionService : IAsyncDisposable
 		}
 		catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
 		{
-			await ReleaseClientAsync().ConfigureAwait(continueOnCapturedContext: false);
+			await DisconnectClientAsync().ConfigureAwait(continueOnCapturedContext: false);
 			ScheduleNextReconnect();
 			AddTransition(transitions, PlcConnectionState.Disconnected, null);
 			SafeLogInfo("端口重连已取消。");
@@ -144,6 +147,7 @@ public sealed class PlcConnectionService : IAsyncDisposable
 		catch (Exception ex2)
 		{
 			Exception exception = ex2;
+			await DisconnectClientAsync().ConfigureAwait(continueOnCapturedContext: false);
 			ScheduleNextReconnect();
 			AddTransition(transitions, PlcConnectionState.Faulted, exception);
 			SafeLogError("端口主动重连异常。", exception);
@@ -167,11 +171,6 @@ public sealed class PlcConnectionService : IAsyncDisposable
 			if (Volatile.Read(in _connectionRequested) == 0)
 			{
 				return false;
-			}
-			if (_client == null)
-			{
-				connected = await ConnectCoreAsync(cancellationToken, transitions).ConfigureAwait(continueOnCapturedContext: false);
-				return connected;
 			}
 			if (State == PlcConnectionState.Connected)
 			{
@@ -197,7 +196,7 @@ public sealed class PlcConnectionService : IAsyncDisposable
 			}
 			catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
 			{
-				await ReleaseClientAsync().ConfigureAwait(continueOnCapturedContext: false);
+				await DisconnectClientAsync().ConfigureAwait(continueOnCapturedContext: false);
 				ScheduleNextReconnect();
 				AddTransition(transitions, PlcConnectionState.Disconnected, null);
 				SafeLogInfo("端口自动重连已取消。");
@@ -205,6 +204,7 @@ public sealed class PlcConnectionService : IAsyncDisposable
 			}
 			catch (Exception exception)
 			{
+				await DisconnectClientAsync().ConfigureAwait(continueOnCapturedContext: false);
 				ScheduleNextReconnect();
 				AddTransition(transitions, PlcConnectionState.Faulted, exception);
 				if (attempt == 1 || ShouldLogReconnectFailure(attempt))
@@ -228,13 +228,14 @@ public sealed class PlcConnectionService : IAsyncDisposable
 		}
 		catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
 		{
-			await ReleaseClientAsync().ConfigureAwait(continueOnCapturedContext: false);
+			await DisconnectClientAsync().ConfigureAwait(continueOnCapturedContext: false);
 			AddTransition(transitions, PlcConnectionState.Disconnected, null);
 			throw;
 		}
 		catch (Exception ex3)
 		{
 			Exception exception2 = ex3;
+			await DisconnectClientAsync().ConfigureAwait(continueOnCapturedContext: false);
 			ScheduleNextReconnect();
 			AddTransition(transitions, PlcConnectionState.Faulted, exception2);
 			SafeLogError("端口连接状态检查异常。", exception2);
@@ -256,7 +257,9 @@ public sealed class PlcConnectionService : IAsyncDisposable
 			try
 			{
 				Volatile.Write(ref _connectionRequested, 0);
-				await ReleaseClientAsync().ConfigureAwait(continueOnCapturedContext: false);
+				await DisconnectClientAsync().ConfigureAwait(continueOnCapturedContext: false);
+				_client.MessageReceived -= OnClientMessageReceived;
+				await DisposeClientAsync().ConfigureAwait(continueOnCapturedContext: false);
 				AddTransition(transitions, PlcConnectionState.Disposed, null);
 			}
 			finally
@@ -270,11 +273,7 @@ public sealed class PlcConnectionService : IAsyncDisposable
 
 	private async Task<bool> ConnectCoreAsync(CancellationToken cancellationToken, ICollection<PlcConnectionStateChangedEventArgs> transitions)
 	{
-		if (_client == null)
-		{
-			_client = CreateClient();
-		}
-		else if (await _client.GetConnectedStateAsync(cancellationToken).ConfigureAwait(continueOnCapturedContext: false))
+		if (await _client.GetConnectedStateAsync(cancellationToken).ConfigureAwait(continueOnCapturedContext: false))
 		{
 			Interlocked.Exchange(ref _reconnectAttempt, 0);
 			_nextReconnectAt = null;
@@ -300,30 +299,63 @@ public sealed class PlcConnectionService : IAsyncDisposable
 
 	private IPlcClient CreateClient()
 	{
-		IPlcClient plcClient = _clientFactory.Create(PortName, Settings);
-		plcClient.MessageReceived += OnClientMessageReceived;
-		return plcClient;
-	}
-
-	private async Task ReleaseClientAsync()
-	{
-		IPlcClient? client = Interlocked.Exchange(ref _client, null);
-		if (client == null)
-		{
-			return;
-		}
-		client.MessageReceived -= OnClientMessageReceived;
+		IPlcClient? client = null;
 		try
 		{
-			await client.DisconnectAsync(CancellationToken.None).ConfigureAwait(continueOnCapturedContext: false);
+			client = _clientFactory.Create(PortName, Settings)
+				?? throw new InvalidOperationException(
+					$"PLC 客户端工厂未为端口 '{PortName}' 创建客户端。");
+			client.MessageReceived += OnClientMessageReceived;
+			return client;
+		}
+		catch (Exception initializationException)
+		{
+			if (client is null)
+			{
+				throw;
+			}
+
+			client.MessageReceived -= OnClientMessageReceived;
+			try
+			{
+				client.DisposeAsync()
+					.AsTask()
+					.GetAwaiter()
+					.GetResult();
+			}
+			catch (Exception disposalException)
+			{
+				throw new AggregateException(
+					$"PLC 端口 '{PortName}' 客户端初始化失败，"
+					+ "且无法释放已创建客户端。",
+					initializationException,
+					disposalException);
+			}
+			throw;
+		}
+	}
+
+	private async Task DisconnectClientAsync()
+	{
+		try
+		{
+			await _client
+				.DisconnectAsync(CancellationToken.None)
+				.ConfigureAwait(continueOnCapturedContext: false);
 		}
 		catch (Exception exception)
 		{
 			SafeLogError("关闭 PLC 客户端异常。", exception);
 		}
+	}
+
+	private async Task DisposeClientAsync()
+	{
 		try
 		{
-			await client.DisposeAsync().ConfigureAwait(continueOnCapturedContext: false);
+			await _client
+				.DisposeAsync()
+				.ConfigureAwait(continueOnCapturedContext: false);
 		}
 		catch (Exception exception2)
 		{

@@ -29,7 +29,18 @@ public sealed class PlcConnectionServiceTests
     }
 
     [Fact]
-    public async Task ConnectAndDisconnect_UpdateStateReleaseClientAndNotify()
+    public void Constructor_CreatesExactlyOneClient()
+    {
+        var factory = new FakePlcClientFactory();
+        var log = new RecordingLogService();
+
+        var service = CreateService(factory, log);
+
+        Assert.Single(factory.CreatedClients);
+    }
+
+    [Fact]
+    public async Task ConnectAndDisconnect_KeepClientAndNotify()
     {
         var factory = new FakePlcClientFactory();
         var log = new RecordingLogService();
@@ -55,8 +66,15 @@ public sealed class PlcConnectionServiceTests
 
         Assert.False(client.IsConnected);
         Assert.Equal(1, client.DisconnectCount);
-        Assert.Equal(1, client.DisposeCount);
+        Assert.Equal(0, client.DisposeCount);
         Assert.Equal(PlcConnectionState.Disconnected, service.State);
+        Assert.Single(factory.CreatedClients);
+
+        Assert.True(await service.ConnectAsync(CancellationToken.None));
+
+        Assert.Same(client, factory.LastClient);
+        Assert.Single(factory.CreatedClients);
+        Assert.Equal(2, client.ConnectCount);
     }
 
     [Fact]
@@ -67,13 +85,16 @@ public sealed class PlcConnectionServiceTests
         await using var service = CreateService(factory, log);
 
         Assert.True(await service.ConnectAsync(CancellationToken.None));
-        factory.LastClient.IsConnected = false;
+        var client = factory.LastClient;
+        client.IsConnected = false;
 
         Assert.True(await service.ReconnectAsync(CancellationToken.None));
 
-        Assert.True(factory.LastClient.IsConnected);
-        Assert.Equal(1, factory.LastClient.ReconnectCount);
+        Assert.True(client.IsConnected);
+        Assert.Equal(1, client.ReconnectCount);
         Assert.Equal(PlcConnectionState.Connected, service.State);
+        Assert.Single(factory.CreatedClients);
+        Assert.Same(client, factory.LastClient);
         Assert.Contains(
             log.InfoMessages,
             message => message.Contains(
@@ -143,6 +164,8 @@ public sealed class PlcConnectionServiceTests
         }
 
         Assert.Equal(50, client.ReconnectCount);
+        Assert.Single(factory.CreatedClients);
+        Assert.Same(client, factory.LastClient);
         Assert.Single(
             log.AlarmMessages,
             message => message.Contains(
@@ -155,7 +178,6 @@ public sealed class PlcConnectionServiceTests
     {
         var factory = new FakePlcClientFactory();
         var log = new RecordingLogService();
-        await using var service = CreateService(factory, log);
         factory.ClientFactory = static () =>
         {
             var client = new FakePlcClient();
@@ -169,6 +191,7 @@ public sealed class PlcConnectionServiceTests
             };
             return client;
         };
+        await using var service = CreateService(factory, log);
 
         using var cancellation = new CancellationTokenSource(
             TimeSpan.FromMilliseconds(50));
@@ -176,7 +199,11 @@ public sealed class PlcConnectionServiceTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
             () => service.ConnectAsync(cancellation.Token));
 
+        var client = factory.LastClient;
         Assert.Equal(PlcConnectionState.Disconnected, service.State);
+        Assert.Single(factory.CreatedClients);
+        Assert.Equal(1, client.DisconnectCount);
+        Assert.Equal(0, client.DisposeCount);
         Assert.Contains(
             log.InfoMessages,
             message => message.Contains(
@@ -189,19 +216,21 @@ public sealed class PlcConnectionServiceTests
     {
         var factory = new FakePlcClientFactory();
         var log = new RecordingLogService();
-        var createCount = 0;
-        factory.ClientFactory = () =>
+        var client = new FakePlcClient();
+        var connectAttempt = 0;
+        client.ConnectHandler = _ =>
         {
-            var client = new FakePlcClient();
-            if (Interlocked.Increment(ref createCount) == 1)
+            if (Interlocked.Increment(ref connectAttempt) == 1)
             {
-                client.ConnectHandler = _ =>
-                    throw new InvalidOperationException(
-                        "模拟 PLC 连接异常");
+                throw new InvalidOperationException(
+                    "模拟 PLC 连接异常");
             }
 
-            return client;
+            client.IsConnected = true;
+            return Task.FromResult(true);
         };
+        factory.ClientFactory = () =>
+            client;
 
         await using var service = CreateService(factory, log);
 
@@ -215,7 +244,27 @@ public sealed class PlcConnectionServiceTests
 
         Assert.True(await service.ConnectAsync(CancellationToken.None));
         Assert.Equal(PlcConnectionState.Connected, service.State);
-        Assert.Equal(2, factory.CreatedClients.Count);
+        Assert.Same(client, factory.LastClient);
+        Assert.Single(factory.CreatedClients);
+        Assert.Equal(0, client.DisposeCount);
+    }
+
+    [Fact]
+    public async Task DisposeAsync_UnsubscribesAndDisposesClientOnlyOnce()
+    {
+        var factory = new FakePlcClientFactory();
+        var log = new RecordingLogService();
+        var service = CreateService(factory, log);
+        var client = factory.LastClient;
+
+        Assert.Equal(1, client.MessageSubscriberCount);
+
+        await service.DisposeAsync();
+        await service.DisposeAsync();
+
+        Assert.Equal(0, client.MessageSubscriberCount);
+        Assert.Equal(1, client.DisposeCount);
+        Assert.Single(factory.CreatedClients);
     }
 
     private static PlcConnectionService CreateService(

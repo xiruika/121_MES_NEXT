@@ -39,7 +39,10 @@ public sealed class PlcPortManager : IAsyncDisposable
 		_timeProvider = timeProvider ?? TimeProvider.System;
 	}
 
-	public PlcPort RegisterPort(PlcPortOptions options, IEnumerable<IPlcCommunicationUnit>? communicationUnits = null)
+	public PlcPort RegisterPort(
+		PlcPortOptions options,
+		Func<IPlcClient, IEnumerable<IPlcCommunicationUnit>>?
+			communicationUnitFactory = null)
 	{
 		ArgumentNullException.ThrowIfNull(options, "options");
 		options.Validate();
@@ -54,15 +57,60 @@ public sealed class PlcPortManager : IAsyncDisposable
 			{
 				throw new ArgumentException("PLC 端口 '" + options.Name + "' 已被注册。", "options");
 			}
-			PlcPort plcPort = new PlcPort(options, _clientFactory, _logService, _timeProvider);
-			if (communicationUnits != null)
+
+			PlcPort? plcPort = null;
+			try
 			{
-				plcPort.ReplaceCommunicationUnits(communicationUnits);
+				plcPort = new PlcPort(
+					options,
+					_clientFactory,
+					_logService,
+					_timeProvider);
+				if (communicationUnitFactory != null)
+				{
+					var communicationUnits =
+						communicationUnitFactory(plcPort.Client)
+						?? throw new ArgumentException(
+							"通讯单元工厂不能返回 null。",
+							nameof(communicationUnitFactory));
+					plcPort.ReplaceCommunicationUnits(
+						communicationUnits);
+				}
+				plcPort.ConnectionStateChanged +=
+					OnPortConnectionStateChanged;
+				plcPort.ClientMessageReceived +=
+					OnPortClientMessageReceived;
+				_ports.Add(options.Name, plcPort);
+				return plcPort;
 			}
-			plcPort.ConnectionStateChanged += OnPortConnectionStateChanged;
-			plcPort.ClientMessageReceived += OnPortClientMessageReceived;
-			_ports.Add(options.Name, plcPort);
-			return plcPort;
+			catch (Exception registrationException)
+			{
+				if (plcPort is null)
+				{
+					throw;
+				}
+
+				plcPort.ConnectionStateChanged -=
+					OnPortConnectionStateChanged;
+				plcPort.ClientMessageReceived -=
+					OnPortClientMessageReceived;
+				try
+				{
+					plcPort.DisposeAsync()
+						.AsTask()
+						.GetAwaiter()
+						.GetResult();
+				}
+				catch (Exception cleanupException)
+				{
+					throw new AggregateException(
+						$"PLC 端口 '{options.Name}' 注册失败，"
+						+ "且无法释放已创建资源。",
+						registrationException,
+						cleanupException);
+				}
+				throw;
+			}
 		}
 	}
 

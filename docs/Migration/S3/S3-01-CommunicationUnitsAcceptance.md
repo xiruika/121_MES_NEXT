@@ -9,8 +9,8 @@
 
 本批三个通讯单元已完成代码级迁移和模拟 PLC 验收。
 
-- 自动测试：通过 `175` 项，失败 `0` 项，跳过 `0` 项。
-- 本批专项测试和 PLC 端口回归：通过 `45` 项。
+- 自动测试：通过 `187` 项，失败 `0` 项，跳过 `0` 项。
+- 本批专项测试和 PLC 端口回归：通过 `64` 项。
 - 未连接真实 PLC，现场协议 I/O 仍需联调。
 - 未修改、未重新推断任何生产 PLC 地址；单元接收旧 `PLC.AddrInfo` 并原样传给
   `PLC.dll`。
@@ -156,6 +156,20 @@ read:acq.trigger
 read:scan.trigger
 ```
 
+### 4.1 客户端所有权
+
+- 每个 `PlcConnectionService` 在初始化时通过工厂创建一次 `IPlcClient`，字段为只读。
+- `PlcConnectionService.Client` 仅供同程序集的 `PlcPort` 获取该唯一实例。
+- `PlcPortManager.RegisterPort` 使用
+  `Func<IPlcClient, IEnumerable<IPlcCommunicationUnit>>` 创建通讯单元，工厂参数与
+  连接服务实际使用对象为同一实例。
+- 不同 `PlcPort` 分别创建不同的客户端。
+- Connect、自动重连、普通 Disconnect、启动失败回滚和 Manager Stop 均复用该对象。
+- 只有 `PlcConnectionService.DisposeAsync` 最终解除事件订阅并 Dispose 客户端，
+  且重复调用不会重复释放。
+- 心跳通过注册助手按 `IsEnabled` 决定是否加入端口；禁用时不会创建或注册心跳单元，
+  启用时直接使用所属端口客户端，不连接新的 PLC 客户端。
+
 ## 5. 模拟 PLC 测试
 
 测试替身 `LegacyPlcSimulator` 保存地址读数、模拟读写失败、PLC 断线和完整操作
@@ -187,19 +201,19 @@ dotnet test .\121MES.Next.sln --nologo --no-restore
 结果：
 
 ```text
-通过: 175
+通过: 187
 失败: 0
 跳过: 0
-总计: 175
+总计: 187
 ```
 
 本批专项筛选结果：
 
 ```text
-通过: 45
+通过: 64
 失败: 0
 跳过: 0
-总计: 45
+总计: 64
 ```
 
 ## 7. 未覆盖边界

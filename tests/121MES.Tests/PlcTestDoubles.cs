@@ -104,6 +104,7 @@ internal sealed class FakePlcClient : IPlcClient
     private int _reconnectCount;
     private int _disconnectCount;
     private int _disposeCount;
+	private int _disposed;
 	private int _readCount;
 	private int _writeCount;
 
@@ -152,6 +153,9 @@ internal sealed class FakePlcClient : IPlcClient
 
 	public int WriteCount => Volatile.Read(ref _writeCount);
 
+    public int MessageSubscriberCount
+        => MessageReceived?.GetInvocationList().Length ?? 0;
+
     public Func<CancellationToken, Task<bool>> ConnectHandler { get; set; }
 
     public Func<CancellationToken, Task<bool>> ReconnectHandler { get; set; }
@@ -169,12 +173,14 @@ internal sealed class FakePlcClient : IPlcClient
 
     public Task<bool> ConnectAsync(CancellationToken cancellationToken)
     {
+        ThrowIfDisposed();
         Interlocked.Increment(ref _connectCount);
         return ConnectHandler(cancellationToken);
     }
 
     public Task<bool> ReconnectAsync(CancellationToken cancellationToken)
     {
+        ThrowIfDisposed();
         Interlocked.Increment(ref _reconnectCount);
         return ReconnectHandler(cancellationToken);
     }
@@ -182,11 +188,13 @@ internal sealed class FakePlcClient : IPlcClient
     public Task<bool> GetConnectedStateAsync(
         CancellationToken cancellationToken)
     {
+        ThrowIfDisposed();
         return GetConnectedStateHandler(cancellationToken);
     }
 
     public Task DisconnectAsync(CancellationToken cancellationToken)
     {
+        ThrowIfDisposed();
         Interlocked.Increment(ref _disconnectCount);
         IsConnected = false;
         return Task.CompletedTask;
@@ -196,6 +204,7 @@ internal sealed class FakePlcClient : IPlcClient
 		AddrInfo address,
 		CancellationToken cancellationToken)
 	{
+		ThrowIfDisposed();
 		Interlocked.Increment(ref _readCount);
 		return ReadHandler(address, cancellationToken);
 	}
@@ -205,12 +214,18 @@ internal sealed class FakePlcClient : IPlcClient
 		string value,
 		CancellationToken cancellationToken)
 	{
+		ThrowIfDisposed();
 		Interlocked.Increment(ref _writeCount);
 		return WriteHandler(address, value, cancellationToken);
 	}
 
     public ValueTask DisposeAsync()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return ValueTask.CompletedTask;
+        }
+
         Interlocked.Increment(ref _disposeCount);
         IsConnected = false;
         return ValueTask.CompletedTask;
@@ -230,6 +245,13 @@ internal sealed class FakePlcClient : IPlcClient
                 description,
                 source,
                 DateTimeOffset.UtcNow));
+    }
+
+    private void ThrowIfDisposed()
+    {
+        ObjectDisposedException.ThrowIf(
+            Volatile.Read(ref _disposed) != 0,
+            this);
     }
 }
 

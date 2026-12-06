@@ -60,7 +60,7 @@ S0 因此未通过验收，正式业务插件实现仍未获准开工。已具�
 | S0 准备与取证 | `阻塞` | 六项前置条件未关闭，S0 不验收；可在并行轨道继续取证和验证 |
 | S1 基础设施 | 未获准开始正式迁移实现 | 仅可准备不承载未决业务规则的宿主/日志适配设计；旧配置最终写入策略仍受证据和决策约束 |
 | S2 设备底座 | 未获准开始正式迁移实现 | `.NET 10` DLL 验证、PLC 现场 I/O 和重连行为均未通过 |
-| S3 通讯单元 | 进行中 | 第一批 `2-18`、`2-19`、`2-20` 的 `AcqSignal`、`HeartBeat`、`ScanSignal` 已完成代码迁移、模拟 PLC 验收和全量回归；真实 PLC 现场时序仍待联调。见 [S3-01 验收报告](S3/S3-01-CommunicationUnitsAcceptance.md) |
+| S3 通讯单元 | 进行中 | 前四批已完成。第四批 `2-24`、`2-26`、`2-27` 的 `CodeReplace`、`UnloadReport`、`CompRemoval` 已完成 DevicePlugin 边界内迁移和模拟 PLC 验收；CodeReplace 的 T-01 文件/MES/统计职责、两条未启用单元的真实地址与现场时序仍待确认。见 [S3-01](S3/S3-01-CommunicationUnitsAcceptance.md)、[S3-03](S3/S3-03-SecondBatchCommunicationUnitsAcceptance.md)、[S3-04](S3/S3-04-ThirdBatchCommunicationUnitsAcceptance.md)、[S3-05](S3/S3-05-FourthBatchCommunicationUnitsAcceptance.md) |
 | S4 身份与权限 | 等待 S0/S2 边界确认 | 本地登录、MES 登录、刷卡和 PLC 写回未实现；相关权限语义仍待确认 |
 | S5 MES 通道 | 等待 MES 确认 | 12 个接口只有 `SourceDerived` fixture；统一网关、未消费字段和真实响应未确认 |
 | S6 生产流程 | 等待业务决策与历史样本 | `T-00`、`T-01`、`T-02` 及 NG/离线/补传样本未关闭 |

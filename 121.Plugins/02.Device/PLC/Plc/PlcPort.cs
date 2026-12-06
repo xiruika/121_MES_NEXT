@@ -32,6 +32,8 @@ public sealed class PlcPort : IAsyncDisposable
 
 	public TimeSpan PollInterval => _options.PollInterval;
 
+	internal IPlcClient Client => _connectionService.Client;
+
 	public PlcConnectionState State => _connectionService.State;
 
 	public event EventHandler<PlcConnectionStateChangedEventArgs>? ConnectionStateChanged;
