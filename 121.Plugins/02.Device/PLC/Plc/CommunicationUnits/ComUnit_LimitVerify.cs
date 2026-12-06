@@ -100,7 +100,7 @@ public sealed class ComUnit_LimitVerify : ComUnit
 		CancellationToken cancellationToken)
 	{
 		cancellationToken.ThrowIfCancellationRequested();
-		var ret = false;
+		var ret = true;
 
 		if (IsConfigured(Address_Verify))
 		{
@@ -163,6 +163,10 @@ public sealed class ComUnit_LimitVerify : ComUnit
 
 				ret = flag;
 			}
+			else
+			{
+				ret = false;
+			}
 		}
 
 		if (IsConfigured(Address_Logout))
@@ -205,11 +209,6 @@ public sealed class ComUnit_LimitVerify : ComUnit
 				ret = false;
 			}
 		}
-		else
-		{
-			ret = false;
-		}
-
 		return ret;
 	}
 

@@ -3,6 +3,7 @@ using System.Text.Json;
 using Mes121.App.Services;
 using Mes121.App.Services.Plugins;
 using Mes121.Contracts;
+using Mes121.DevicePlugin.Plc;
 using Xunit;
 
 namespace Mes121.Tests;
@@ -60,10 +61,20 @@ public sealed class DevicePluginDeploymentTests
             CopyPackage(sourceRoot, temporaryRoot.FullName, "PlcPlugin");
             CopyPackage(sourceRoot, temporaryRoot.FullName, "SocketPlugin");
 
+            var plcConfigurationJson = PlcConfigurationJson.Serialize(
+                new PlcPluginOptions
+                {
+                    IsEnabled = false
+                });
             var manager = new PluginManager(
                 new RecordingLogService(),
                 temporaryRoot.FullName,
-                new RecordingDevicePluginContext());
+                new RecordingDevicePluginContext(
+                    configurationValues: new Dictionary<string, string>
+                    {
+                        [PlcConfigurationService.ConfigurationKey] =
+                            plcConfigurationJson
+                    }));
             manager.LoadPlugins();
 
             var plcPlugin = manager.GetPluginById("device.plc");

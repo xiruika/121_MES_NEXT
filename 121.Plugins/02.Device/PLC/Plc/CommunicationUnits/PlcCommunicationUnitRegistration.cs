@@ -8,6 +8,23 @@ namespace Mes121.DevicePlugin.Plc;
 /// </summary>
 public static class PlcCommunicationUnitRegistration
 {
+	public static IReadOnlyList<IPlcCommunicationUnit> CreateAcqSignal(
+		IPlcClient client,
+		ComUnit_AcqSignalOptions options)
+	{
+		ArgumentNullException.ThrowIfNull(client, nameof(client));
+		ArgumentNullException.ThrowIfNull(options, nameof(options));
+		if (!options.IsEnabled)
+		{
+			return Array.Empty<IPlcCommunicationUnit>();
+		}
+
+		return
+		[
+			new ComUnit_AcqSignal(client, options)
+		];
+	}
+
 	public static IReadOnlyList<IPlcCommunicationUnit> CreateHeartBeat(
 		IPlcClient client,
 		ComUnit_HeartBeatOptions options,
@@ -26,6 +43,24 @@ public static class PlcCommunicationUnitRegistration
 		];
 	}
 
+	public static IReadOnlyList<IPlcCommunicationUnit> CreateScanSignal(
+		IPlcClient client,
+		ComUnit_ScanSignalOptions options,
+		TimeProvider? timeProvider = null)
+	{
+		ArgumentNullException.ThrowIfNull(client, nameof(client));
+		ArgumentNullException.ThrowIfNull(options, nameof(options));
+		if (!options.IsEnabled)
+		{
+			return Array.Empty<IPlcCommunicationUnit>();
+		}
+
+		return
+		[
+			new ComUnit_ScanSignal(client, options, timeProvider)
+		];
+	}
+
 	public static IReadOnlyList<IPlcCommunicationUnit> CreateLimitVerify(
 		IPlcClient client,
 		ComUnit_LimitVerifyOptions options,
@@ -33,6 +68,10 @@ public static class PlcCommunicationUnitRegistration
 	{
 		ArgumentNullException.ThrowIfNull(client, nameof(client));
 		ArgumentNullException.ThrowIfNull(options, nameof(options));
+		if (!options.IsEnabled)
+		{
+			return Array.Empty<IPlcCommunicationUnit>();
+		}
 
 		return
 		[
@@ -47,6 +86,10 @@ public static class PlcCommunicationUnitRegistration
 	{
 		ArgumentNullException.ThrowIfNull(client, nameof(client));
 		ArgumentNullException.ThrowIfNull(options, nameof(options));
+		if (!options.IsEnabled)
+		{
+			return Array.Empty<IPlcCommunicationUnit>();
+		}
 
 		return
 		[
@@ -61,6 +104,10 @@ public static class PlcCommunicationUnitRegistration
 	{
 		ArgumentNullException.ThrowIfNull(client, nameof(client));
 		ArgumentNullException.ThrowIfNull(options, nameof(options));
+		if (!options.IsEnabled)
+		{
+			return Array.Empty<IPlcCommunicationUnit>();
+		}
 
 		return
 		[
@@ -75,6 +122,10 @@ public static class PlcCommunicationUnitRegistration
 	{
 		ArgumentNullException.ThrowIfNull(client, nameof(client));
 		ArgumentNullException.ThrowIfNull(options, nameof(options));
+		if (!options.IsEnabled)
+		{
+			return Array.Empty<IPlcCommunicationUnit>();
+		}
 
 		return
 		[
@@ -88,6 +139,10 @@ public static class PlcCommunicationUnitRegistration
 	{
 		ArgumentNullException.ThrowIfNull(client, nameof(client));
 		ArgumentNullException.ThrowIfNull(options, nameof(options));
+		if (!options.IsEnabled)
+		{
+			return Array.Empty<IPlcCommunicationUnit>();
+		}
 
 		return
 		[
@@ -102,6 +157,10 @@ public static class PlcCommunicationUnitRegistration
 	{
 		ArgumentNullException.ThrowIfNull(client, nameof(client));
 		ArgumentNullException.ThrowIfNull(options, nameof(options));
+		if (!options.IsEnabled)
+		{
+			return Array.Empty<IPlcCommunicationUnit>();
+		}
 
 		return
 		[

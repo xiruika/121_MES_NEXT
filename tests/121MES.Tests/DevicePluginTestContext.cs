@@ -3,7 +3,9 @@ using Mes121.Contracts;
 namespace Mes121.Tests;
 
 internal sealed class RecordingDevicePluginContext(
-    Action<string>? onInfo = null) : IPluginContext
+    Action<string>? onInfo = null,
+    IReadOnlyDictionary<string, string>? configurationValues = null)
+    : IPluginContext
 {
     private readonly object _syncRoot = new();
     private readonly List<string> _infoMessages = [];
@@ -52,7 +54,11 @@ internal sealed class RecordingDevicePluginContext(
         }
     }
 
-    public string? GetConfig(string key) => null;
+    public string? GetConfig(string key)
+        => configurationValues is not null
+            && configurationValues.TryGetValue(key, out var value)
+                ? value
+                : null;
 
     public void SaveConfig(string key, string value)
     {

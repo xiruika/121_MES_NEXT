@@ -88,8 +88,14 @@ public abstract class ComUnit : IPlcCommunicationUnit
 		{
 			var result = await ExecuteCoreAsync(cancellationToken)
 				.ConfigureAwait(continueOnCapturedContext: false);
+			if (!result)
+			{
+				MarkFailed(ComUnitOperation.Execute);
+				return false;
+			}
+
 			MarkSucceeded();
-			return result;
+			return true;
 		}
 		catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
 		{
@@ -122,8 +128,14 @@ public abstract class ComUnit : IPlcCommunicationUnit
 					data,
 					cancellationToken)
 				.ConfigureAwait(continueOnCapturedContext: false);
+			if (!writeSucceeded)
+			{
+				MarkFailed(ComUnitOperation.Write);
+				return false;
+			}
+
 			MarkSucceeded();
-			return writeSucceeded;
+			return true;
 		}
 		catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
 		{
@@ -155,7 +167,13 @@ public abstract class ComUnit : IPlcCommunicationUnit
 		}
 		catch (Exception exception)
 		{
-			Volatile.Write(ref _lastError, new ComUnitError(ComUnitOperation.Stop, exception, DateTimeOffset.UtcNow));
+			Volatile.Write(
+				ref _lastError,
+				new ComUnitError(
+					Key,
+					ComUnitOperation.Stop,
+					exception,
+					DateTimeOffset.UtcNow));
 			throw;
 		}
 	}
@@ -181,8 +199,22 @@ public abstract class ComUnit : IPlcCommunicationUnit
 
 	private void MarkFaulted(ComUnitOperation operation, Exception exception)
 	{
-		Volatile.Write(ref _lastError, new ComUnitError(operation, exception, DateTimeOffset.UtcNow));
+		Volatile.Write(
+			ref _lastError,
+			new ComUnitError(
+				Key,
+				operation,
+				exception,
+				DateTimeOffset.UtcNow));
 		SetState(ComUnitRuntimeState.Faulted);
+	}
+
+	private void MarkFailed(ComUnitOperation operation)
+	{
+		var exception = new InvalidOperationException(
+			$"PLC 通讯单元 '{Key}'（{Name}）的 "
+			+ $"{operation} 操作返回 false。");
+		MarkFaulted(operation, exception);
 	}
 
 	private void SetState(ComUnitRuntimeState state)

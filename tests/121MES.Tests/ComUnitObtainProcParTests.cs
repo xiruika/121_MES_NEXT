@@ -198,7 +198,7 @@ public sealed class ComUnitObtainProcParTests
             LegacyPlcConfigurationSnapshot
                 .CreateObtainProcParAddress());
 
-        Assert.False(await unit.ExecuteAsync(CancellationToken.None));
+        Assert.True(await unit.ExecuteAsync(CancellationToken.None));
         Assert.Empty(client.Operations);
     }
 

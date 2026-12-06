@@ -94,6 +94,228 @@ public sealed class PlcPortTests
         await port.ProcessCycleAsync(CancellationToken.None);
 
         Assert.Empty(calls);
+        Assert.Equal(0, port.WriteSuccessCount);
+        Assert.Equal(1, port.WriteFailureCount);
+        var writeResult = Assert.Single(port.RecentWriteResults);
+        Assert.False(writeResult.Succeeded);
+        Assert.Equal(unit.Key, writeResult.UnitKey);
+        Assert.Equal("1", writeResult.WriteResult);
+        Assert.Equal(["barcode"], writeResult.Data);
+        Assert.Contains(
+            "禁用",
+            writeResult.FailureReason,
+            StringComparison.Ordinal);
+        var failure = Assert.Single(port.RecentFailures);
+        Assert.Equal(ComUnitOperation.Write, failure.Operation);
+        Assert.Equal(unit.Key, failure.UnitKey);
+    }
+
+    [Fact]
+    public async Task ProcessCycle_ExecuteFalseRecordsFailureAndContinues()
+    {
+        var calls = new List<string>();
+        var failing = new RecordingCommunicationUnit(
+            "Failing",
+            calls,
+            key: "execute.failing")
+        {
+            ExecuteResult = false
+        };
+        var following = new RecordingCommunicationUnit(
+            "Following",
+            calls);
+        var failures = new List<PlcPortOperationFailure>();
+        var factory = new FakePlcClientFactory();
+        var log = new RecordingLogService();
+        await using var manager = CreateManager(factory, log);
+        var port = manager.RegisterPort(
+            CreateOptions(PlcPortKind.Signal),
+            _ => [failing, following]);
+        port.OperationFailed += failures.Add;
+
+        Assert.True(await port.ConnectAsync(CancellationToken.None));
+        await port.ProcessCycleAsync(CancellationToken.None);
+
+        Assert.Equal(
+            ["execute:Failing", "execute:Following"],
+            calls);
+        Assert.Equal(1, port.ExecuteFailureCount);
+        Assert.Equal(1, port.ExecuteSuccessCount);
+        var failure = Assert.Single(failures);
+        Assert.Equal(port.Name, failure.PortName);
+        Assert.Equal(failing.Key, failure.UnitKey);
+        Assert.Equal(ComUnitOperation.Execute, failure.Operation);
+        Assert.Contains(
+            failing.Key,
+            failure.Reason,
+            StringComparison.Ordinal);
+        Assert.Single(port.RecentFailures);
+        Assert.Contains(
+            log.ErrorMessages,
+            message => message.Contains(
+                port.Name,
+                StringComparison.Ordinal)
+                && message.Contains(
+                    failing.Key,
+                    StringComparison.Ordinal)
+                && message.Contains(
+                    nameof(ComUnitOperation.Execute),
+                    StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ProcessCycle_WriteFalseRecordsRequestAndKeepsFifoOrder()
+    {
+        var calls = new List<string>();
+        var failing = new RecordingCommunicationUnit(
+            "WriteFailing",
+            calls,
+            key: "write.failing")
+        {
+            WriteResult = false
+        };
+        var following = new RecordingCommunicationUnit(
+            "WriteFollowing",
+            calls,
+            key: "write.following");
+        var completed = new List<PlcPortWriteResult>();
+        var factory = new FakePlcClientFactory();
+        var log = new RecordingLogService();
+        await using var manager = CreateManager(factory, log);
+        var port = manager.RegisterPort(
+            CreateOptions(PlcPortKind.Signal),
+            _ => [failing, following]);
+        port.WriteCompleted += completed.Add;
+
+        Assert.True(await port.ConnectAsync(CancellationToken.None));
+        port.QueueWrite(
+            failing,
+            "2",
+            ["100", "CODE"]);
+        port.QueueWrite(
+            following,
+            "1",
+            ["200", "NEXT"]);
+        var before = DateTimeOffset.UtcNow;
+
+        await port.ProcessCycleAsync(CancellationToken.None);
+
+        var after = DateTimeOffset.UtcNow;
+        Assert.Equal(
+            [
+                "execute:WriteFailing",
+                "execute:WriteFollowing",
+                "write:WriteFailing:2",
+                "write:WriteFollowing:1"
+            ],
+            calls);
+        Assert.Equal(1, port.WriteFailureCount);
+        Assert.Equal(1, port.WriteSuccessCount);
+        Assert.Equal(2, completed.Count);
+        Assert.False(completed[0].Succeeded);
+        Assert.True(completed[1].Succeeded);
+        Assert.Equal("2", completed[0].WriteResult);
+        Assert.Equal(["100", "CODE"], completed[0].Data);
+        Assert.InRange(completed[0].OccurredAt, before, after);
+        Assert.Equal(
+            completed,
+            port.RecentWriteResults);
+        var failure = Assert.Single(port.RecentFailures);
+        Assert.Equal(ComUnitOperation.Write, failure.Operation);
+        Assert.Equal(failing.Key, failure.UnitKey);
+        Assert.Equal("2", failure.WriteResult);
+        Assert.Equal(["100", "CODE"], failure.Data);
+        Assert.Contains(
+            "write:WriteFailing:2",
+            calls);
+        Assert.Contains(
+            log.ErrorMessages,
+            message => message.Contains(
+                "写入结果：2",
+                StringComparison.Ordinal)
+                && message.Contains(
+                    "100,CODE",
+                    StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ProcessCycle_RepeatedSameExecuteFailure_LogsOnceUntilSuccess()
+    {
+        var calls = new List<string>();
+        var unit = new RecordingCommunicationUnit(
+            "Throttled",
+            calls,
+            key: "execute.throttled")
+        {
+            ExecuteResult = false
+        };
+        var factory = new FakePlcClientFactory();
+        var log = new RecordingLogService();
+        await using var manager = CreateManager(factory, log);
+        var port = manager.RegisterPort(
+            CreateOptions(PlcPortKind.Signal),
+            _ => [unit]);
+
+        Assert.True(await port.ConnectAsync(CancellationToken.None));
+        await port.ProcessCycleAsync(CancellationToken.None);
+        await port.ProcessCycleAsync(CancellationToken.None);
+
+        Assert.Single(
+            log.ErrorMessages,
+            message => message.Contains(
+                unit.Key,
+                StringComparison.Ordinal));
+        Assert.Equal(2, port.RecentFailures.Count);
+
+        unit.ExecuteResult = true;
+        await port.ProcessCycleAsync(CancellationToken.None);
+        unit.ExecuteResult = false;
+        await port.ProcessCycleAsync(CancellationToken.None);
+
+        Assert.Equal(
+            2,
+            log.ErrorMessages.Count(message =>
+                message.Contains(
+                    unit.Key,
+                    StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task ProcessCycle_FailureHistory_IsBoundedAndClearedOnDispose()
+    {
+        var calls = new List<string>();
+        var unit = new RecordingCommunicationUnit(
+            "Bounded",
+            calls)
+        {
+            ExecuteResult = false
+        };
+        var factory = new FakePlcClientFactory();
+        var log = new RecordingLogService();
+        await using var manager = CreateManager(factory, log);
+        var port = manager.RegisterPort(
+            CreateOptions(PlcPortKind.Signal),
+            _ => [unit]);
+
+        Assert.True(await port.ConnectAsync(CancellationToken.None));
+        for (var index = 0;
+             index < PlcPort.MaxTrackedResultCount + 5;
+             index++)
+        {
+            await port.ProcessCycleAsync(CancellationToken.None);
+        }
+
+        Assert.Equal(
+            PlcPort.MaxTrackedResultCount,
+            port.RecentFailures.Count);
+        Assert.Equal(
+            PlcPort.MaxTrackedResultCount + 5,
+            port.ExecuteFailureCount);
+
+        await port.DisposeAsync();
+
+        Assert.Empty(port.RecentFailures);
+        Assert.Empty(port.RecentWriteResults);
     }
 
     [Fact]
@@ -343,6 +565,58 @@ public sealed class PlcPortTests
     }
 
     [Fact]
+    public async Task Stop_WhenOnePortDisconnectFails_StopsOtherPortAndPolling()
+    {
+        var factory = new FakePlcClientFactory();
+        var log = new RecordingLogService();
+        await using var manager = CreateManager(factory, log);
+        var signalPort = manager.RegisterPort(
+            CreateOptions(
+                PlcPortKind.Signal,
+                name: "SignalPort"),
+            _ => []);
+        var mesPort = manager.RegisterPort(
+            CreateOptions(
+                PlcPortKind.Mes,
+                name: "MesPort"),
+            _ => []);
+
+        await manager.StartAsync(CancellationToken.None);
+
+        var signalClient = factory.CreatedClients[0];
+        var mesClient = factory.CreatedClients[1];
+        var signalDisconnectAttempt = 0;
+        signalClient.DisconnectHandler = _ =>
+        {
+            if (Interlocked.Increment(
+                    ref signalDisconnectAttempt) == 1)
+            {
+                return Task.FromException(
+                    new InvalidOperationException(
+                        "signal disconnect failed"));
+            }
+
+            return Task.CompletedTask;
+        };
+
+        var exception = await Assert.ThrowsAsync<AggregateException>(
+            () => manager.StopAsync(CancellationToken.None));
+
+        Assert.Contains(
+            signalPort.Name,
+            exception.ToString(),
+            StringComparison.Ordinal);
+        Assert.Equal(0, manager.ActivePollingTaskCount);
+        Assert.True(signalClient.DisconnectCount >= 1);
+        Assert.True(mesClient.DisconnectCount >= 1);
+
+        await manager.DisposeAsync();
+
+        Assert.Equal(1, signalClient.DisposeCount);
+        Assert.Equal(1, mesClient.DisposeCount);
+    }
+
+    [Fact]
     public async Task Dispose_StopsCommunicationUnitsInRegistrationOrder()
     {
         var calls = new List<string>();
@@ -360,6 +634,56 @@ public sealed class PlcPortTests
         Assert.Equal(
             ["stop:First", "stop:Last"],
             calls);
+    }
+
+    [Fact]
+    public async Task Dispose_StopsUnitsBeforeDisconnectingAndDisposingClient()
+    {
+        var calls = new List<string>();
+        var unit = new RecordingCommunicationUnit(
+            "OrderedStop",
+            calls);
+        var factory = new FakePlcClientFactory();
+        var log = new RecordingLogService();
+        await using var manager = CreateManager(factory, log);
+        var port = manager.RegisterPort(
+            CreateOptions(PlcPortKind.Signal),
+            _ => [unit]);
+        var client = factory.LastClient;
+        client.DisconnectHandler = _ =>
+        {
+            calls.Add("disconnect");
+            Assert.Equal(0, client.MessageSubscriberCount);
+            return Task.CompletedTask;
+        };
+        client.DisposeHandler = () =>
+        {
+            calls.Add("dispose");
+            return ValueTask.FromException(
+                new InvalidOperationException(
+                    "client dispose failed"));
+        };
+
+        var exception = await Assert.ThrowsAsync<AggregateException>(
+            () => port.DisposeAsync().AsTask());
+
+        Assert.Contains(
+            "client dispose failed",
+            exception.ToString(),
+            StringComparison.Ordinal);
+        Assert.Equal(
+            [
+                "stop:OrderedStop",
+                "disconnect",
+                "dispose"
+            ],
+            calls);
+        Assert.Equal(0, client.MessageSubscriberCount);
+        Assert.Equal(1, client.DisposeCount);
+
+        await port.DisposeAsync();
+
+        Assert.Equal(1, client.DisposeCount);
     }
 
     [Fact]
@@ -390,6 +714,16 @@ public sealed class PlcPortTests
             exception.Message,
             StringComparison.Ordinal);
         Assert.Equal(["stop:Following"], calls);
+        Assert.Equal(2, factory.CreatedClients.Count);
+        Assert.All(
+            factory.CreatedClients,
+            client => Assert.Equal(1, client.DisposeCount));
+
+        await manager.DisposeAsync();
+
+        Assert.All(
+            factory.CreatedClients,
+            client => Assert.Equal(1, client.DisposeCount));
     }
 
     [Fact]
@@ -482,7 +816,7 @@ public sealed class PlcPortTests
         await manager.StartAsync(CancellationToken.None);
 
         await secondExecution.Task.WaitAsync(TimeSpan.FromSeconds(2));
-        Assert.True(followingUnit.ExecutionCount >= 1);
+        await followingUnit.WaitForExecutionCountAsync(1);
         Assert.Contains(
             log.ErrorMessages,
             message => message.Contains(

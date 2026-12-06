@@ -267,6 +267,46 @@ public sealed class PlcConnectionServiceTests
         Assert.Single(factory.CreatedClients);
     }
 
+    [Fact]
+    public async Task DisposeAsync_WhenDisconnectAndDisposeFail_AggregatesAndCompletesOnce()
+    {
+        var factory = new FakePlcClientFactory();
+        var log = new RecordingLogService();
+        var service = CreateService(factory, log);
+        var client = factory.LastClient;
+        client.DisconnectHandler = static _ =>
+            Task.FromException(
+                new InvalidOperationException(
+                    "disconnect failed"));
+        client.DisposeHandler = static () =>
+            ValueTask.FromException(
+                new InvalidOperationException(
+                    "dispose failed"));
+
+        var exception = await Assert.ThrowsAsync<AggregateException>(
+            () => service.DisposeAsync().AsTask());
+
+        Assert.Equal(2, exception.InnerExceptions.Count);
+        Assert.Contains(
+            exception.InnerExceptions,
+            item => item.Message.Contains(
+                "disconnect failed",
+                StringComparison.Ordinal));
+        Assert.Contains(
+            exception.InnerExceptions,
+            item => item.Message.Contains(
+                "dispose failed",
+                StringComparison.Ordinal));
+        Assert.Equal(0, client.MessageSubscriberCount);
+        Assert.Equal(1, client.DisposeCount);
+        Assert.Equal(PlcConnectionState.Faulted, service.State);
+
+        await service.DisposeAsync();
+
+        Assert.Equal(1, client.DisposeCount);
+        Assert.Equal(1, client.DisconnectCount);
+    }
+
     private static PlcConnectionService CreateService(
         IPlcClientFactory factory,
         RecordingLogService log,

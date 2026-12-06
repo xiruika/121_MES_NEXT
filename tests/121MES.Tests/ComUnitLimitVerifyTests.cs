@@ -320,14 +320,14 @@ public sealed class ComUnitLimitVerifyTests
     }
 
     [Fact]
-    public async Task Execute_EmptyTriggerAddressesReturnFalseWithoutIo()
+    public async Task Execute_EmptyTriggerAddressesReturnTrueWithoutIo()
     {
         var client = new LegacyPlcSimulator();
         var unit = CreateUnit(
             client,
             new ComUnit_LimitVerifyOptions());
 
-        Assert.False(await unit.ExecuteAsync(CancellationToken.None));
+        Assert.True(await unit.ExecuteAsync(CancellationToken.None));
         Assert.Empty(client.Operations);
     }
 

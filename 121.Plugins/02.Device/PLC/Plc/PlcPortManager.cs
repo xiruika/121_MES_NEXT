@@ -39,6 +39,19 @@ public sealed class PlcPortManager : IAsyncDisposable
 		_timeProvider = timeProvider ?? TimeProvider.System;
 	}
 
+	public int ActivePollingTaskCount
+	{
+		get
+		{
+			lock (_portsSyncRoot)
+			{
+				return _runCancellation is null
+					? 0
+					: _runTasks.Length;
+			}
+		}
+	}
+
 	public PlcPort RegisterPort(
 		PlcPortOptions options,
 		Func<IPlcClient, IEnumerable<IPlcCommunicationUnit>>?
@@ -156,9 +169,24 @@ public sealed class PlcPortManager : IAsyncDisposable
 				}
 				SafeLogInfo($"PLC 连接底座已启动，端口数：{ports.Length}。");
 			}
-			catch
+			catch (Exception startException)
 			{
-				await RollbackStartAsync(runCancellation, runTasks, ports).ConfigureAwait(continueOnCapturedContext: false);
+				try
+				{
+					await RollbackStartAsync(
+							runCancellation,
+							runTasks,
+							ports)
+						.ConfigureAwait(continueOnCapturedContext: false);
+				}
+				catch (Exception rollbackException)
+				{
+					throw new AggregateException(
+						"PLC 端口启动失败，且启动回滚未完成。",
+						startException,
+						rollbackException);
+				}
+
 				throw;
 			}
 		}
@@ -186,24 +214,62 @@ public sealed class PlcPortManager : IAsyncDisposable
 			{
 				return;
 			}
+
+			List<Exception> failures = new List<Exception>();
 			try
 			{
 				await runCancellation.CancelAsync().ConfigureAwait(continueOnCapturedContext: false);
+			}
+			catch (Exception exception)
+			{
+				failures.Add(exception);
+				SafeLogError("取消 PLC 轮询任务异常。", exception);
+			}
+
+			try
+			{
 				await Task.WhenAll(runTasks).ConfigureAwait(continueOnCapturedContext: false);
 			}
-			finally
+			catch (Exception exception)
+			{
+				failures.Add(exception);
+				SafeLogError("等待 PLC 轮询任务结束异常。", exception);
+			}
+
+			try
 			{
 				await DisconnectPortsAsync(ports).ConfigureAwait(continueOnCapturedContext: false);
-				lock (_portsSyncRoot)
+			}
+			catch (Exception exception)
+			{
+				failures.Add(exception);
+			}
+
+			lock (_portsSyncRoot)
+			{
+				if (_runCancellation == runCancellation)
 				{
-					if (_runCancellation == runCancellation)
-					{
-						_runCancellation = null;
-						_runTasks = Array.Empty<Task>();
-					}
+					_runCancellation = null;
+					_runTasks = Array.Empty<Task>();
 				}
+			}
+
+			try
+			{
 				runCancellation.Dispose();
 			}
+			catch (Exception exception)
+			{
+				failures.Add(exception);
+			}
+
+			if (failures.Count > 0)
+			{
+				throw new AggregateException(
+					"PLC 连接底座停止未完成。",
+					failures);
+			}
+
 			SafeLogInfo("PLC 连接底座已停止。");
 		}
 		finally
@@ -300,6 +366,7 @@ public sealed class PlcPortManager : IAsyncDisposable
 
 	private async Task RollbackStartAsync(CancellationTokenSource runCancellation, Task[] runTasks, IReadOnlyList<PlcPort> ports)
 	{
+		List<Exception> failures = new List<Exception>();
 		try
 		{
 			await runCancellation.CancelAsync().ConfigureAwait(continueOnCapturedContext: false);
@@ -307,6 +374,7 @@ public sealed class PlcPortManager : IAsyncDisposable
 		catch (Exception ex)
 		{
 			Exception exception = ex;
+			failures.Add(exception);
 			SafeLogError("取消 PLC 启动过程异常。", exception);
 		}
 		if (runTasks.Length != 0)
@@ -318,10 +386,21 @@ public sealed class PlcPortManager : IAsyncDisposable
 			catch (Exception ex)
 			{
 				Exception exception2 = ex;
+				failures.Add(exception2);
 				SafeLogError("等待 PLC 启动回滚任务异常。", exception2);
 			}
 		}
-		await DisconnectPortsAsync(ports).ConfigureAwait(continueOnCapturedContext: false);
+
+		try
+		{
+			await DisconnectPortsAsync(ports)
+				.ConfigureAwait(continueOnCapturedContext: false);
+		}
+		catch (Exception exception)
+		{
+			failures.Add(exception);
+		}
+
 		lock (_portsSyncRoot)
 		{
 			if (_runCancellation == runCancellation)
@@ -330,7 +409,22 @@ public sealed class PlcPortManager : IAsyncDisposable
 				_runTasks = Array.Empty<Task>();
 			}
 		}
-		runCancellation.Dispose();
+
+		try
+		{
+			runCancellation.Dispose();
+		}
+		catch (Exception exception)
+		{
+			failures.Add(exception);
+		}
+
+		if (failures.Count > 0)
+		{
+			throw new AggregateException(
+				"PLC 启动回滚未完成。",
+				failures);
+		}
 	}
 
 	private async Task RunPortAsync(PlcPort port, CancellationToken cancellationToken)
@@ -369,6 +463,7 @@ public sealed class PlcPortManager : IAsyncDisposable
 
 	private async Task DisconnectPortsAsync(IEnumerable<PlcPort> ports)
 	{
+		List<Exception> failures = new List<Exception>();
 		foreach (PlcPort port in ports)
 		{
 			try
@@ -377,8 +472,16 @@ public sealed class PlcPortManager : IAsyncDisposable
 			}
 			catch (Exception exception)
 			{
+				failures.Add(exception);
 				SafeLogError("PLC 端口 '" + port.Name + "' 断开异常。", exception);
 			}
+		}
+
+		if (failures.Count > 0)
+		{
+			throw new AggregateException(
+				"一个或多个 PLC 端口断开失败。",
+				failures);
 		}
 	}
 

@@ -37,7 +37,7 @@ internal sealed record LegacyCodeReplaceSnapshot(
 /// 来自旧 S0 快照和
 /// ComUnit_Com_Signal.dat 的真实实例/地址，仅供模拟 PLC 对拍。
 /// </summary>
-internal static class LegacyPlcConfigurationSnapshot
+internal static partial class LegacyPlcConfigurationSnapshot
 {
     public const int CompInstallFoolProofTime = 5000;
     public const int CompInstallCodeLength = 5;
@@ -209,17 +209,57 @@ internal static class LegacyPlcConfigurationSnapshot
     public static LegacyCodeReplaceSnapshot CodeReplace { get; } =
         new(
             "GXL_D.CCD1[4]",
-            "S GXL_D.S1",
-            "S GXL_D.S2",
-            "S GXL_MES_DianXinData.S_Data[8]",
-            "S GXL_MES_DianXinData.S_Data[1..7]",
-            "GXL_MES_DianXinData.D_Data[0..6]",
-            "GXL_MES_DianXinData.D_Data[7..13]",
+            "GXL_D.S1",
+            "GXL_D.S2",
+            "GXL_MES_DianXinData.S_Data[8]",
+            "GXL_MES_DianXinData.S_Data",
+            "GXL_MES_DianXinData.D_Data",
+            "GXL_MES_DianXinData.D_Data",
             "GXL_MES_DianXinData.D_Data[14]",
             "GXL_D.CCD1[34]");
 
-    public static AddrInfo CreateAddress(string label)
-        => SimulatedAddress.Create(label);
+    public static AddrInfo_OMRON_EIP CreateAddress(string label)
+        => new()
+        {
+            AddrLabel = label,
+            SplitChar = ',',
+            StorageType =
+                Param_OMRON_EIP.EStorageType.VALUE,
+            DataType = Param_OMRON_EIP.EDataType.DINT,
+            AddressType = 1,
+            LabelIndex = 0,
+            LabelLength = 1,
+            LabelList = [[label]]
+        };
+
+    public static AddrInfo_OMRON_EIP CreateTextAddress(
+        string label)
+        => new()
+        {
+            AddrLabel = label,
+            SplitChar = ',',
+            StorageType =
+                Param_OMRON_EIP.EStorageType.CHAR,
+            DataType = Param_OMRON_EIP.EDataType.STRING,
+            AddressType = 1,
+            LabelIndex = 0,
+            LabelLength = 1,
+            LabelList = [[label]]
+        };
+
+    public static AddrInfo_OMRON_EIP CreateEmptyAddress()
+        => new()
+        {
+            AddrLabel = string.Empty,
+            SplitChar = ',',
+            StorageType =
+                Param_OMRON_EIP.EStorageType.VALUE,
+            DataType = Param_OMRON_EIP.EDataType.DINT,
+            AddressType = 0,
+            LabelIndex = 0,
+            LabelLength = 1,
+            LabelList = []
+        };
 
     public static AddrInfo_OMRON_EIP CreateObtainProcParAddress()
     {
@@ -230,7 +270,7 @@ internal static class LegacyPlcConfigurationSnapshot
             SplitChar = ',',
             AddressType = 0,
             LabelIndex = 0,
-            LabelLength = labels.Length,
+            LabelLength = 1,
             LabelList = new List<string[]>
             {
                 labels
@@ -240,32 +280,37 @@ internal static class LegacyPlcConfigurationSnapshot
 
     public static ComUnit_CodeReplaceOptions CreateCodeReplaceOptions(
         bool includeExtended = true,
-        bool isReset = true)
+        bool isReset = true,
+        string key = "codeReplace.snapshot")
     {
         var snapshot = CodeReplace;
         return new ComUnit_CodeReplaceOptions
         {
-            Key = "codeReplace.snapshot",
+            Key = key,
             Name = "电芯码读取替换",
             Addr_TriggerReadData =
                 CreateAddress(snapshot.Address_TriggerReadData),
             Addr_ReadCodeData =
-                CreateAddress(snapshot.Address_ReadCodeData),
+                CreateTextAddress(snapshot.Address_ReadCodeData),
             Addr_ReadNumData =
-                CreateAddress(snapshot.Address_ReadNumData),
+                CreateTextAddress(snapshot.Address_ReadNumData),
             Addr_CodeScanTime = includeExtended
-                ? CreateAddress(snapshot.Address_CodeScanTime)
+                ? CreateTextAddress(snapshot.Address_CodeScanTime)
                 : null,
             Addr_MaterialCode = includeExtended
                 ? CreateCompositeAddress(
                     snapshot.Address_MaterialCode,
                     Enumerable.Range(1, 7)
                         .Select(index =>
-                            $"S GXL_MES_DianXinData.S_Data[{index}]")
+                            $"GXL_MES_DianXinData.S_Data[{index}]")
                         .ToArray(),
                     addressType: 2,
                     labelIndex: 1,
-                    labelLength: 7)
+                    labelLength: 7,
+                    storageType:
+                        Param_OMRON_EIP.EStorageType.CHAR,
+                    dataType:
+                        Param_OMRON_EIP.EDataType.STRING)
                 : null,
             Addr_MaterialUseQty = includeExtended
                 ? CreateCompositeAddress(
@@ -303,11 +348,17 @@ internal static class LegacyPlcConfigurationSnapshot
         string[] labels,
         int addressType,
         int labelIndex,
-        int labelLength)
+        int labelLength,
+        Param_OMRON_EIP.EStorageType storageType
+            = Param_OMRON_EIP.EStorageType.VALUE,
+        Param_OMRON_EIP.EDataType dataType
+            = Param_OMRON_EIP.EDataType.DINT)
         => new()
         {
             AddrLabel = addressLabel,
             SplitChar = ',',
+            StorageType = storageType,
+            DataType = dataType,
             AddressType = addressType,
             LabelIndex = labelIndex,
             LabelLength = labelLength,

@@ -94,6 +94,8 @@ public sealed class LegacyPlcClient : IPlcClient, IAsyncDisposable
 		{
 			return;
 		}
+		// Wait for the exclusive gate so a started synchronous PLC.dll call
+		// finishes before the same client is disconnected or disposed.
 		await _operationGate.WaitAsync().ConfigureAwait(continueOnCapturedContext: false);
 		try
 		{
@@ -114,6 +116,9 @@ public sealed class LegacyPlcClient : IPlcClient, IAsyncDisposable
 		try
 		{
 			ThrowIfDisposeRequested();
+			// Cancellation affects queueing and the caller-visible task. A
+			// synchronous PLC.dll call that has already started cannot be
+			// forcibly interrupted and must finish before releasing the gate.
 			var result = await Task.Run(operation, cancellationToken)
 				.ConfigureAwait(continueOnCapturedContext: false);
 			cancellationToken.ThrowIfCancellationRequested();

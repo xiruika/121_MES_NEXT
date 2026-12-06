@@ -171,6 +171,10 @@ internal sealed class FakePlcClient : IPlcClient
 		WriteHandler
 		{ get; set; }
 
+    public Func<CancellationToken, Task>? DisconnectHandler { get; set; }
+
+    public Func<ValueTask>? DisposeHandler { get; set; }
+
     public Task<bool> ConnectAsync(CancellationToken cancellationToken)
     {
         ThrowIfDisposed();
@@ -192,12 +196,17 @@ internal sealed class FakePlcClient : IPlcClient
         return GetConnectedStateHandler(cancellationToken);
     }
 
-    public Task DisconnectAsync(CancellationToken cancellationToken)
+    public async Task DisconnectAsync(CancellationToken cancellationToken)
     {
         ThrowIfDisposed();
         Interlocked.Increment(ref _disconnectCount);
+        if (DisconnectHandler is not null)
+        {
+            await DisconnectHandler(cancellationToken)
+                .ConfigureAwait(false);
+        }
+
         IsConnected = false;
-        return Task.CompletedTask;
     }
 
 	public Task<PlcReadResult> ReadAsync(
@@ -219,16 +228,19 @@ internal sealed class FakePlcClient : IPlcClient
 		return WriteHandler(address, value, cancellationToken);
 	}
 
-    public ValueTask DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
         {
-            return ValueTask.CompletedTask;
+            return;
         }
 
         Interlocked.Increment(ref _disposeCount);
         IsConnected = false;
-        return ValueTask.CompletedTask;
+        if (DisposeHandler is not null)
+        {
+            await DisposeHandler().ConfigureAwait(false);
+        }
     }
 
     public void RaiseMessage(
@@ -258,9 +270,13 @@ internal sealed class FakePlcClient : IPlcClient
 internal sealed class FakePlcClientFactory : IPlcClientFactory
 {
     private readonly List<FakePlcClient> _createdClients = [];
+    private readonly List<string> _createdPortNames = [];
 
     public Func<FakePlcClient> ClientFactory { get; set; } =
         static () => new FakePlcClient();
+
+    public Func<string, FakePlcClient>? ClientFactoryByPortName
+        { get; set; }
 
     public IReadOnlyList<FakePlcClient> CreatedClients
     {
@@ -284,14 +300,28 @@ internal sealed class FakePlcClientFactory : IPlcClientFactory
         }
     }
 
+    public IReadOnlyList<string> CreatedPortNames
+    {
+        get
+        {
+            lock (_createdPortNames)
+            {
+                return _createdPortNames.ToArray();
+            }
+        }
+    }
+
     public IPlcClient Create(
         string portName,
         PlcConnectionSettings settings)
     {
-        var client = ClientFactory();
+        var client = ClientFactoryByPortName is null
+            ? ClientFactory()
+            : ClientFactoryByPortName(portName);
         lock (_createdClients)
         {
             _createdClients.Add(client);
+            _createdPortNames.Add(portName);
         }
 
         return client;
@@ -324,12 +354,16 @@ internal sealed class RecordingCommunicationUnit : ComUnit
         _calls = calls;
     }
 
+    public bool ExecuteResult { get; set; } = true;
+
+    public bool WriteResult { get; set; } = true;
+
     protected override ValueTask<bool> ExecuteCoreAsync(
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         _calls.Add($"execute:{Name}");
-			return ValueTask.FromResult(true);
+			return ValueTask.FromResult(ExecuteResult);
     }
 
 		protected override ValueTask<bool> WriteCoreAsync(
@@ -339,7 +373,7 @@ internal sealed class RecordingCommunicationUnit : ComUnit
     {
         cancellationToken.ThrowIfCancellationRequested();
         _calls.Add($"write:{Name}:{result}");
-			return ValueTask.FromResult(true);
+			return ValueTask.FromResult(WriteResult);
     }
 
     protected override ValueTask StopCoreAsync(

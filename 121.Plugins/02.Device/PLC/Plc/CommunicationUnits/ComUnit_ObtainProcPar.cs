@@ -86,7 +86,7 @@ public sealed class ComUnit_ObtainProcPar : ComUnit
 		CancellationToken cancellationToken)
 	{
 		cancellationToken.ThrowIfCancellationRequested();
-		return ValueTask.FromResult(false);
+		return ValueTask.FromResult(true);
 	}
 
 	protected override async ValueTask<bool> WriteCoreAsync(

@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using PLC;
 
 namespace Mes121.DevicePlugin.Plc;
@@ -20,6 +21,8 @@ public sealed class ComUnit_AcqSignalOptions
 	public string Key { get; init; } = "acqSignal";
 
 	public string Name { get; init; } = "信号读取";
+
+	public bool IsEnabled { get; init; } = true;
 
 	public AddrInfo? Address_Acq { get; init; }
 
@@ -49,6 +52,8 @@ public sealed class ComUnit_ScanSignalOptions
 	public string Key { get; init; } = "scanSignal";
 
 	public string Name { get; init; } = "扫码信号";
+
+	public bool IsEnabled { get; init; } = true;
 
 	public AddrInfo? Address_Acq { get; init; }
 
@@ -91,6 +96,8 @@ public sealed class ComUnit_LimitVerifyOptions
 
 	public string Name { get; init; } = "权限校验";
 
+	public bool IsEnabled { get; init; } = true;
+
 	public AddrInfo? Address_Verify { get; init; }
 
 	public AddrInfo? Address_Logout { get; init; }
@@ -118,6 +125,8 @@ public sealed class ComUnit_EquipStateOptions
 
 	public string Name { get; init; } = "设备状态读取";
 
+	public bool IsEnabled { get; init; } = true;
+
 	public AddrInfo? Addr_EquipState { get; init; }
 
 	public int? InitialState { get; init; }
@@ -128,6 +137,8 @@ public sealed class ComUnit_ReadMDataOptions
 	public string Key { get; init; } = "readMData";
 
 	public string Name { get; init; } = "MES数据读取";
+
+	public bool IsEnabled { get; init; } = true;
 
 	public AddrInfo? Addr_TriggerReadData { get; init; }
 
@@ -141,6 +152,7 @@ public sealed class ComUnit_ReadMDataOptions
 
 	public string MachineNo { get; init; } = string.Empty;
 
+	[JsonIgnore]
 	public Func<string>? MachineNoProvider { get; init; }
 }
 
@@ -149,6 +161,8 @@ public sealed class ComUnit_CompInstallOptions
 	public string Key { get; init; } = "compInstall";
 
 	public string Name { get; init; } = "零部件上机";
+
+	public bool IsEnabled { get; init; } = true;
 
 	public AddrInfo? Address_Acq { get; init; }
 
@@ -205,6 +219,8 @@ public sealed class ComUnit_ObtainProcParOptions
 
 	public string Name { get; init; } = "设备参数下发";
 
+	public bool IsEnabled { get; init; } = true;
+
 	public AddrInfo? Address_ObtainPar { get; init; }
 }
 
@@ -213,6 +229,8 @@ public sealed class ComUnit_CodeReplaceOptions
 	public string Key { get; init; } = "codeReplace";
 
 	public string Name { get; init; } = "电芯码读取替换";
+
+	public bool IsEnabled { get; init; } = true;
 
 	public AddrInfo? Addr_TriggerReadData { get; init; }
 

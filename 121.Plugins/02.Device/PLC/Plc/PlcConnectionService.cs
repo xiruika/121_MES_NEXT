@@ -101,8 +101,19 @@ public sealed class PlcConnectionService : IAsyncDisposable
 			if (State != PlcConnectionState.Disposed)
 			{
 				Volatile.Write(ref _connectionRequested, 0);
-				await DisconnectClientAsync().ConfigureAwait(continueOnCapturedContext: false);
-				AddTransition(transitions, PlcConnectionState.Disconnected, null);
+				var disconnectFailure = await DisconnectClientAsync().ConfigureAwait(continueOnCapturedContext: false);
+				AddTransition(
+					transitions,
+					disconnectFailure is null
+						? PlcConnectionState.Disconnected
+						: PlcConnectionState.Faulted,
+					disconnectFailure);
+				if (disconnectFailure is not null)
+				{
+					throw new AggregateException(
+						$"PLC 端口 '{PortName}' 断开未完成。",
+						disconnectFailure);
+				}
 			}
 		}
 		finally
@@ -252,15 +263,44 @@ public sealed class PlcConnectionService : IAsyncDisposable
 	{
 		if (Interlocked.Exchange(ref _disposeRequested, 1) == 0)
 		{
+			List<Exception> failures = new List<Exception>();
 			List<PlcConnectionStateChangedEventArgs> transitions = new List<PlcConnectionStateChangedEventArgs>();
 			await _operationGate.WaitAsync().ConfigureAwait(continueOnCapturedContext: false);
 			try
 			{
 				Volatile.Write(ref _connectionRequested, 0);
-				await DisconnectClientAsync().ConfigureAwait(continueOnCapturedContext: false);
-				_client.MessageReceived -= OnClientMessageReceived;
-				await DisposeClientAsync().ConfigureAwait(continueOnCapturedContext: false);
-				AddTransition(transitions, PlcConnectionState.Disposed, null);
+				try
+				{
+					_client.MessageReceived -= OnClientMessageReceived;
+				}
+				catch (Exception exception)
+				{
+					failures.Add(exception);
+				}
+
+				var disconnectFailure = await DisconnectClientAsync().ConfigureAwait(continueOnCapturedContext: false);
+				if (disconnectFailure is not null)
+				{
+					failures.Add(disconnectFailure);
+				}
+
+				var disposeFailure = await DisposeClientAsync().ConfigureAwait(continueOnCapturedContext: false);
+				if (disposeFailure is not null)
+				{
+					failures.Add(disposeFailure);
+				}
+
+				var disposalFailure = failures.Count == 0
+					? null
+					: new AggregateException(
+						$"PLC 端口 '{PortName}' 客户端释放未完成。",
+						failures);
+				AddTransition(
+					transitions,
+					disposalFailure is null
+						? PlcConnectionState.Disposed
+						: PlcConnectionState.Faulted,
+					disposalFailure);
 			}
 			finally
 			{
@@ -268,6 +308,12 @@ public sealed class PlcConnectionService : IAsyncDisposable
 			}
 			PublishTransitions(transitions);
 			_operationGate.Dispose();
+			if (failures.Count > 0)
+			{
+				throw new AggregateException(
+					$"PLC 端口 '{PortName}' 客户端释放未完成。",
+					failures);
+			}
 		}
 	}
 
@@ -335,31 +381,35 @@ public sealed class PlcConnectionService : IAsyncDisposable
 		}
 	}
 
-	private async Task DisconnectClientAsync()
+	private async Task<Exception?> DisconnectClientAsync()
 	{
 		try
 		{
 			await _client
 				.DisconnectAsync(CancellationToken.None)
 				.ConfigureAwait(continueOnCapturedContext: false);
+			return null;
 		}
 		catch (Exception exception)
 		{
 			SafeLogError("关闭 PLC 客户端异常。", exception);
+			return exception;
 		}
 	}
 
-	private async Task DisposeClientAsync()
+	private async Task<Exception?> DisposeClientAsync()
 	{
 		try
 		{
 			await _client
 				.DisposeAsync()
 				.ConfigureAwait(continueOnCapturedContext: false);
+			return null;
 		}
 		catch (Exception exception2)
 		{
 			SafeLogError("释放 PLC 客户端异常。", exception2);
+			return exception2;
 		}
 	}
 

@@ -62,7 +62,7 @@ public sealed class ComUnitCodeReplaceTests
         Assert.Equal(
             Enumerable.Range(1, 7)
                 .Select(index =>
-                    $"S GXL_MES_DianXinData.S_Data[{index}]"),
+                    $"GXL_MES_DianXinData.S_Data[{index}]"),
             labels);
         Assert.Equal(2, materialCode.AddressType);
         Assert.Equal(1, materialCode.LabelIndex);
@@ -264,7 +264,7 @@ public sealed class ComUnitCodeReplaceTests
 
         Assert.False(await unit.ExecuteAsync(CancellationToken.None));
         Assert.Equal(0, received);
-        Assert.DoesNotContain(
+        Assert.Single(
             client.Operations,
             operation => operation ==
                 $"read:{options.Addr_MaterialUseUp!.AddrLabel}");
