@@ -30,8 +30,8 @@
 | `121MES.SamplePlugin/` | `121.Plugins/99.Examples/Sample/` |
 | `121MES.Tests/` | `tests/121MES.Tests/` |
 | `121MES.TestPlugins/` | `tests/121MES.TestPlugins/` |
-| `121.Plugins/02.Device/121MES.DevicePlugin/Plc/` | `121.Plugins/02.Device/PLC/Plc/` |
-| `121.Plugins/02.Device/121MES.DevicePlugin/Socket/` | `121.Plugins/02.Device/Socket/Socket/` |
+| `121.Plugins/02.Device/121MES.DevicePlugin/Plc/` | `121.Plugins/02.Device/PLC/` |
+| `121.Plugins/02.Device/121MES.DevicePlugin/Socket/` | `121.Plugins/02.Device/Socket/` |
 | `121.Plugins/02.Device/121MES.DevicePlugin/Logging/` | PLC 与 Socket 项目各自内部的 `Logging/` |
 | `ThirdParty/PLC/` | `121.Plugins/02.Device/PLC/ThirdParty/PLC/` |
 | `ThirdParty/Socket/` | `121.Plugins/02.Device/Socket/ThirdParty/Socket/` |

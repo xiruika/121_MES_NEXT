@@ -9,6 +9,15 @@ PLC 设备通讯独立插件。
 
 PLC 专用第三方依赖位于 `ThirdParty/PLC/`，不会部署到 Socket 插件或测试项目。
 
+## 目录结构
+
+- `PlcPlugin.cs`：插件入口和生命周期管理。
+- `Runtime/`：端口、连接、客户端和运行时装配。
+- `Configuration/`：配置读取、结构校验和语义校验。
+- `CommunicationUnits/`：通讯单元基类、配置、模型和具体业务单元。
+- `Logging/`：插件上下文日志适配。
+- `ThirdParty/PLC/`：PLC、TwinCAT 和原生依赖。
+
 ## 通讯单元
 
 第一批：
@@ -34,34 +43,47 @@ PLC 专用第三方依赖位于 `ThirdParty/PLC/`，不会部署到 Socket 插�
 - `ComUnit_UnloadReport`
 - `ComUnit_CompRemoval`
 
-单元位于 `Plc/CommunicationUnits/`。端口注册时通过客户端工厂创建通讯单元：
+单元位于 `CommunicationUnits/`。`PlcRuntimeFactory` 根据每个配置的
+`IsEnabled` 直接创建并注册通讯单元：
 
 ```csharp
 manager.RegisterPort(options, client =>
 {
     var units = new List<IPlcCommunicationUnit>();
-    units.AddRange(
-        PlcCommunicationUnitRegistration.CreateHeartBeat(
-            client,
-            heartbeatOptions));
-    units.Add(new ComUnit_AcqSignal(client, acqOptions));
-    units.Add(new ComUnit_ScanSignal(client, scanOptions));
-    units.Add(new ComUnit_LimitVerify(client, limitVerifyOptions));
-    units.Add(new ComUnit_EquipState(client, equipStateOptions));
-    units.Add(new ComUnit_ReadMData(client, readMDataOptions));
-    units.Add(new ComUnit_CompInstall(client, compInstallOptions));
-    units.Add(new ComUnit_ObtainProcPar(client, obtainProcParOptions));
-    units.Add(new ComUnit_CodeReplace(client, codeReplaceOptions));
-    units.Add(new ComUnit_UnloadReport(client, unloadReportOptions));
-    units.Add(new ComUnit_CompRemoval(client, compRemovalOptions));
+    if (heartbeatOptions.IsEnabled)
+    {
+        units.Add(
+            new ComUnit_HeartBeat(
+                client,
+                heartbeatOptions,
+                timeProvider));
+    }
+
+    if (acqOptions.IsEnabled)
+    {
+        units.Add(new ComUnit_AcqSignal(client, acqOptions));
+    }
+
+    foreach (var scanOptions in scanOptionsCollection)
+    {
+        if (scanOptions.IsEnabled)
+        {
+            units.Add(
+                new ComUnit_ScanSignal(
+                    client,
+                    scanOptions,
+                    timeProvider));
+        }
+    }
+
     return units;
 });
 ```
 
 工厂参数就是该 `PlcConnectionService` 生命周期内唯一持有的客户端。通讯单元直接
 保存 `PLC.AddrInfo`，因此旧地址对象中的 `LabelList`、地址类型和分段信息不会被
-拆散。`ComUnit_HeartBeatOptions.IsEnabled=false` 时，心跳注册助手返回空集合，
-不会把心跳单元加入端口，也不会建立独立 PLC 客户端或连接。
+拆散。`ComUnit_HeartBeatOptions.IsEnabled=false` 时，运行工厂不会创建或注册
+心跳单元，也不会为心跳建立独立 PLC 客户端或连接。
 
 端口每轮先按注册顺序执行全部启用单元，再按 FIFO 顺序处理业务写回。PLC 断线时
 本轮不执行通讯单元；禁用单元不执行 `Execute` 或 `Write`。普通 Stop/Disconnect

@@ -827,6 +827,66 @@ public sealed class PlcPortTests
     }
 
     [Fact]
+    public async Task
+        ManagedPolling_WhenOnePortDisconnects_OtherPortContinues()
+    {
+        var signalUnit = new CountingCommunicationUnit();
+        var mesUnit = new CountingCommunicationUnit();
+        var factory = new FakePlcClientFactory();
+        var log = new RecordingLogService();
+        await using var manager = CreateManager(factory, log);
+        var signalPort = manager.RegisterPort(
+            CreateOptions(
+                PlcPortKind.Signal,
+                TimeSpan.FromMilliseconds(20),
+                name: "SignalPort"),
+            _ => [signalUnit]);
+        var mesPort = manager.RegisterPort(
+            CreateOptions(
+                PlcPortKind.Mes,
+                TimeSpan.FromMilliseconds(20),
+                name: "MesPort"),
+            _ => [mesUnit]);
+
+        await manager.StartAsync(CancellationToken.None);
+        await Task.WhenAll(
+                signalUnit.WaitForExecutionCountAsync(1),
+                mesUnit.WaitForExecutionCountAsync(1))
+            .WaitAsync(TimeSpan.FromSeconds(2));
+
+        var signalClient = factory.CreatedClients[0];
+        var mesClient = factory.CreatedClients[1];
+        signalClient.ReconnectHandler = static _ =>
+            Task.FromResult(false);
+        signalClient.IsConnected = false;
+
+        await WaitUntilAsync(
+            () => signalPort.State
+                == PlcConnectionState.Disconnected);
+        var signalCountAfterDisconnect =
+            signalUnit.ExecutionCount;
+        var mesCountBefore =
+            mesUnit.ExecutionCount;
+        await mesUnit.WaitForExecutionCountAsync(
+            mesCountBefore + 2);
+
+        Assert.Equal(
+            PlcConnectionState.Disconnected,
+            signalPort.State);
+        Assert.Equal(
+            signalCountAfterDisconnect,
+            signalUnit.ExecutionCount);
+        Assert.Equal(
+            PlcConnectionState.Connected,
+            mesPort.State);
+        Assert.Equal(0, mesClient.DisconnectCount);
+
+        await manager.StopAsync(CancellationToken.None);
+
+        Assert.Equal(0, manager.ActivePollingTaskCount);
+    }
+
+    [Fact]
     public async Task Start_CallerCancellationAfterSuccess_DoesNotStopPolling()
     {
         var unit = new GatedCommunicationUnit();
@@ -891,18 +951,22 @@ public sealed class PlcPortTests
     }
 
     [Fact]
-    public async Task Start_WhenPortConnectionFails_CleansUpAndAllowsRetry()
+    public async Task
+        Start_WhenPortConnectionFails_StartsPollingAndRecovers()
     {
         var unit = new CountingCommunicationUnit();
         var factory = new FakePlcClientFactory();
         var log = new RecordingLogService();
-        var attempt = 0;
+        var reconnectAttempt = 0;
         factory.ClientFactory = () =>
         {
             var client = new FakePlcClient();
             client.ConnectHandler = _ =>
+                Task.FromResult(false);
+            client.ReconnectHandler = _ =>
             {
-                if (Interlocked.Increment(ref attempt) == 1)
+                if (Interlocked.Increment(
+                        ref reconnectAttempt) < 2)
                 {
                     return Task.FromResult(false);
                 }
@@ -918,24 +982,21 @@ public sealed class PlcPortTests
             CreateOptions(PlcPortKind.Signal),
             _ => [unit]);
 
-        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => manager.StartAsync(CancellationToken.None));
-
-        Assert.Contains("连接失败", exception.Message, StringComparison.Ordinal);
-        Assert.Equal(PlcConnectionState.Disconnected, port.State);
-        Assert.Single(factory.CreatedClients);
-        var client = factory.CreatedClients[0];
-        Assert.Equal(0, client.DisposeCount);
-        Assert.Equal(1, client.DisconnectCount);
-
         await manager.StartAsync(CancellationToken.None);
 
-        Assert.Same(client, factory.LastClient);
+        Assert.Equal(1, manager.ActivePollingTaskCount);
         Assert.Single(factory.CreatedClients);
+        var client = factory.CreatedClients[0];
+        await unit.WaitForExecutionCountAsync(1);
+
         Assert.Equal(PlcConnectionState.Connected, port.State);
-        Assert.Equal(2, client.ConnectCount);
+        Assert.Equal(1, client.ConnectCount);
+        Assert.True(client.ReconnectCount >= 2);
+        Assert.Equal(0, client.DisposeCount);
 
         await manager.StopAsync(CancellationToken.None);
+
+        Assert.Equal(0, manager.ActivePollingTaskCount);
     }
 
     [Fact]
@@ -995,10 +1056,121 @@ public sealed class PlcPortTests
         await manager.StopAsync(CancellationToken.None);
     }
 
+    [Fact]
+    public async Task
+        Start_CancelledWithOnePendingConnection_CleansUpBothPorts()
+    {
+        var signalUnit = new CountingCommunicationUnit();
+        var mesUnit = new CountingCommunicationUnit();
+        var factory = new FakePlcClientFactory();
+        var log = new RecordingLogService();
+        var mesConnectionEntered = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var mesConnectAttempt = 0;
+        factory.ClientFactoryByPortName = portName =>
+        {
+            var client = new FakePlcClient();
+            if (!string.Equals(
+                    portName,
+                    "MesPort",
+                    StringComparison.Ordinal))
+            {
+                return client;
+            }
+
+            client.ConnectHandler = async cancellationToken =>
+            {
+                if (Interlocked.Increment(
+                        ref mesConnectAttempt) == 1)
+                {
+                    mesConnectionEntered.TrySetResult();
+                    await Task.Delay(
+                            Timeout.InfiniteTimeSpan,
+                            cancellationToken)
+                        .ConfigureAwait(false);
+                }
+
+                client.IsConnected = true;
+                return true;
+            };
+            return client;
+        };
+
+        await using var manager = CreateManager(factory, log);
+        var signalPort = manager.RegisterPort(
+            CreateOptions(
+                PlcPortKind.Signal,
+                name: "SignalPort"),
+            _ => [signalUnit]);
+        var mesPort = manager.RegisterPort(
+            CreateOptions(
+                PlcPortKind.Mes,
+                name: "MesPort"),
+            _ => [mesUnit]);
+        using var startupCancellation =
+            new CancellationTokenSource();
+
+        var startTask = manager.StartAsync(
+            startupCancellation.Token);
+        await mesConnectionEntered.Task
+            .WaitAsync(TimeSpan.FromSeconds(2));
+        await startupCancellation.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => startTask);
+
+        Assert.Equal(0, manager.ActivePollingTaskCount);
+        Assert.Equal(
+            PlcConnectionState.Disconnected,
+            signalPort.State);
+        Assert.Equal(
+            PlcConnectionState.Disconnected,
+            mesPort.State);
+        Assert.Equal(2, factory.CreatedClients.Count);
+        Assert.All(
+            factory.CreatedClients,
+            client => Assert.True(client.DisconnectCount >= 1));
+
+        await manager.StartAsync(CancellationToken.None);
+        await Task.WhenAll(
+                signalUnit.WaitForExecutionCountAsync(1),
+                mesUnit.WaitForExecutionCountAsync(1))
+            .WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.Equal(2, manager.ActivePollingTaskCount);
+        Assert.Equal(
+            PlcConnectionState.Connected,
+            signalPort.State);
+        Assert.Equal(
+            PlcConnectionState.Connected,
+            mesPort.State);
+
+        await manager.StopAsync(CancellationToken.None);
+
+        Assert.Equal(0, manager.ActivePollingTaskCount);
+    }
+
     private static PlcPortManager CreateManager(
         IPlcClientFactory factory,
         RecordingLogService log)
         => new(factory, log);
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        var timeoutAt = DateTimeOffset.UtcNow
+            + TimeSpan.FromSeconds(2);
+        while (!condition())
+        {
+            if (DateTimeOffset.UtcNow >= timeoutAt)
+            {
+                throw new TimeoutException(
+                    "等待 PLC 端口状态变化超时。");
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(10))
+                .ConfigureAwait(false);
+        }
+    }
 
     private static PlcPortOptions CreateOptions(
         PlcPortKind portKind,

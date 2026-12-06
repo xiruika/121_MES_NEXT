@@ -1,4 +1,3 @@
-using System.Reflection;
 using Mes121.DevicePlugin.Plc;
 using Xunit;
 
@@ -88,61 +87,7 @@ public sealed class ComUnitHeartBeatTests
     }
 
     [Fact]
-    public void Registration_WhenDisabled_CreatesNoHeartbeatUnit()
-    {
-        var client = new FakePlcClient();
-
-        var units = PlcCommunicationUnitRegistration.CreateHeartBeat(
-            client,
-            new ComUnit_HeartBeatOptions
-            {
-                IsEnabled = false,
-                Address_Send = SimulatedAddress.Create("heartbeat.disabled")
-            },
-            new ManualTimeProvider());
-
-        Assert.Empty(units);
-        Assert.Equal(0, client.ReadCount);
-        Assert.Equal(0, client.WriteCount);
-    }
-
-    [Fact]
-    public async Task Registration_WhenDisabled_DoesNotPollHeartbeat()
-    {
-        var factory = new FakePlcClientFactory();
-        var log = new RecordingLogService();
-        var timeProvider = new ManualTimeProvider();
-        await using var manager = new PlcPortManager(
-            factory,
-            log,
-            timeProvider);
-        var port = manager.RegisterPort(
-            CreateOptions("DisabledHeartbeatPort"),
-            client => PlcCommunicationUnitRegistration.CreateHeartBeat(
-                client,
-                new ComUnit_HeartBeatOptions
-                {
-                    IsEnabled = false,
-                    Address_Send =
-                        SimulatedAddress.Create(
-                            "heartbeat.disabled.poll")
-                },
-                timeProvider));
-        var client = factory.LastClient;
-        var registeredUnits = GetRegisteredUnits(port);
-
-        Assert.Empty(registeredUnits);
-        Assert.True(await port.ConnectAsync(CancellationToken.None));
-        timeProvider.Advance(TimeSpan.FromMilliseconds(251));
-        await port.ProcessCycleAsync(CancellationToken.None);
-
-        Assert.Single(factory.CreatedClients);
-        Assert.Same(client, factory.LastClient);
-        Assert.Equal(0, client.WriteCount);
-    }
-
-    [Fact]
-    public async Task Registration_WhenEnabled_UsesSharedPortClient()
+    public async Task ManagedHeartbeat_WhenEnabled_UsesSharedPortClient()
     {
         IPlcClient? registeredClient = null;
         string? lastWriteValue = null;
@@ -170,14 +115,17 @@ public sealed class ComUnitHeartBeatTests
             client =>
             {
                 registeredClient = client;
-                return PlcCommunicationUnitRegistration.CreateHeartBeat(
-                    client,
-                    new ComUnit_HeartBeatOptions
-                    {
-                        IsEnabled = true,
-                        Address_Send = address
-                    },
-                    timeProvider);
+                return
+                [
+                    new ComUnit_HeartBeat(
+                        client,
+                        new ComUnit_HeartBeatOptions
+                        {
+                            IsEnabled = true,
+                            Address_Send = address
+                        },
+                        timeProvider)
+                ];
             });
         var portClient = Assert.Single(factory.CreatedClients);
 
@@ -246,13 +194,4 @@ public sealed class ComUnitHeartBeatTests
             PollInterval = PlcLegacyTiming.DefaultPollInterval
         };
 
-    private static IReadOnlyList<IPlcCommunicationUnit>
-        GetRegisteredUnits(PlcPort port)
-    {
-        var field = typeof(PlcPort).GetField(
-            "_communicationUnits",
-            BindingFlags.Instance | BindingFlags.NonPublic);
-        return Assert.IsAssignableFrom<IPlcCommunicationUnit[]>(
-            field?.GetValue(port));
-    }
 }

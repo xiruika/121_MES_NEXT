@@ -31,11 +31,11 @@
 
 | 单元 | 新实现 |
 | --- | --- |
-| `ComUnit_HeartBeat` | `121.Plugins/02.Device/PLC/Plc/CommunicationUnits/ComUnit_HeartBeat.cs` |
-| `ComUnit_AcqSignal` | `121.Plugins/02.Device/PLC/Plc/CommunicationUnits/ComUnit_AcqSignal.cs` |
-| `ComUnit_ScanSignal` | `121.Plugins/02.Device/PLC/Plc/CommunicationUnits/ComUnit_ScanSignal.cs` |
-| 旧枚举数值 | `121.Plugins/02.Device/PLC/Plc/CommunicationUnits/EScanType.cs` |
-| 事件载荷 | `121.Plugins/02.Device/PLC/Plc/CommunicationUnits/CommunicationUnitSignals.cs` |
+| `ComUnit_HeartBeat` | `121.Plugins/02.Device/PLC/CommunicationUnits/ComUnit_HeartBeat.cs` |
+| `ComUnit_AcqSignal` | `121.Plugins/02.Device/PLC/CommunicationUnits/ComUnit_AcqSignal.cs` |
+| `ComUnit_ScanSignal` | `121.Plugins/02.Device/PLC/CommunicationUnits/ComUnit_ScanSignal.cs` |
+| 旧枚举数值 | `121.Plugins/02.Device/PLC/CommunicationUnits/EScanType.cs` |
+| 事件载荷 | `121.Plugins/02.Device/PLC/CommunicationUnits/CommunicationUnitSignals.cs` |
 
 `IPlcClient` 增加透传读写：
 

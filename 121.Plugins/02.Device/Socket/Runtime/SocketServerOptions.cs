@@ -14,7 +14,7 @@ public sealed class SocketServerOptions
 
 	public TimeSpan ClientStatePollInterval { get; init; } = TimeSpan.FromMilliseconds(100L);
 
-	public bool EnableUnsafeBinaryFormatterSerialization { get; init; } = true;
+	public bool EnableUnsafeBinaryFormatterSerialization { get; init; } = false;
 
 	public void Validate()
 	{

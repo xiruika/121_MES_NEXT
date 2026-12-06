@@ -7,8 +7,18 @@ using Xunit;
 
 namespace Mes121.Tests;
 
+[Collection("LegacySocketCompatibility")]
 public sealed class SocketPluginTests
 {
+    [Fact]
+    public void SocketServerOptions_UnsafeSerializationIsDisabledByDefault()
+    {
+        var options = new SocketServerOptions();
+
+        Assert.False(
+            options.EnableUnsafeBinaryFormatterSerialization);
+    }
+
     [Fact]
     public void SocketPlugin_HasIndependentMetadataAndAutoStarts()
     {
@@ -91,13 +101,44 @@ public sealed class SocketPluginTests
                 StringComparison.Ordinal));
     }
 
-    private static SocketServerOptions CreateOptions(int port)
+    [Fact]
+    public async Task
+        SocketPlugin_StartWithoutExplicitCompatibility_Rejects()
+    {
+        var switchWasEnabled =
+            LegacyBinaryFormatterCompatibility.IsEnabled;
+        var plugin = new SocketPlugin();
+        var context = new RecordingDevicePluginContext();
+        plugin.Initialize(context);
+
+        Assert.False(await plugin.StartSocketServerAsync(
+            CreateOptions(
+                GetAvailablePort(),
+                enableUnsafeBinaryFormatterSerialization: false),
+            CancellationToken.None));
+
+        Assert.False(plugin.SocketServerService?.IsRunning);
+        Assert.Equal(
+            switchWasEnabled,
+            LegacyBinaryFormatterCompatibility.IsEnabled);
+        Assert.Contains(
+            context.ErrorMessages,
+            message => message.Contains(
+                "BinaryFormatter",
+                StringComparison.Ordinal));
+    }
+
+    private static SocketServerOptions CreateOptions(
+        int port,
+        bool enableUnsafeBinaryFormatterSerialization = true)
         => new()
         {
             ListenIp = "127.0.0.1",
             Port = port,
             MaxClientNum = 10,
-            ClientStatePollInterval = TimeSpan.FromMilliseconds(20)
+            ClientStatePollInterval = TimeSpan.FromMilliseconds(20),
+            EnableUnsafeBinaryFormatterSerialization =
+                enableUnsafeBinaryFormatterSerialization
         };
 
     private static int GetAvailablePort()

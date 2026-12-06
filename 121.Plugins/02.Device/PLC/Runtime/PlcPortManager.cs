@@ -155,7 +155,12 @@ public sealed class PlcPortManager : IAsyncDisposable
 					select port.Name).ToArray();
 				if (failedPortNames.Length != 0)
 				{
-					throw new InvalidOperationException("PLC 端口连接失败：" + string.Join(", ", failedPortNames));
+					SafeLogInfo(
+						"PLC 端口首次连接未全部成功，"
+						+ "将继续启动各端口独立轮询并自动重连。"
+						+ "未连接端口："
+						+ string.Join(", ", failedPortNames)
+						+ "。");
 				}
 				CancellationToken token = runCancellation.Token;
 				runTasks = ports.Select((PlcPort port) => RunPortAsync(port, token)).ToArray();

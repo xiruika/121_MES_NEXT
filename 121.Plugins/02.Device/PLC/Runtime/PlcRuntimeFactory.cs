@@ -100,42 +100,64 @@ public sealed class PlcRuntimeFactory
 			PlcSignalPortOptions options)
 	{
 		var units = new List<IPlcCommunicationUnit>(30);
-		units.AddRange(
-			PlcCommunicationUnitRegistration.CreateHeartBeat(
-				client,
-				options.HeartBeat,
-				_timeProvider));
-		units.AddRange(
-			PlcCommunicationUnitRegistration.CreateAcqSignal(
-				client,
-				options.AcqSignal));
+		if (options.HeartBeat.IsEnabled)
+		{
+			units.Add(
+				new ComUnit_HeartBeat(
+					client,
+					options.HeartBeat,
+					_timeProvider));
+		}
+
+		if (options.AcqSignal.IsEnabled)
+		{
+			units.Add(
+				new ComUnit_AcqSignal(
+					client,
+					options.AcqSignal));
+		}
+
 		foreach (var scanSignal in options.ScanSignals)
 		{
-			units.AddRange(
-				PlcCommunicationUnitRegistration.CreateScanSignal(
+			if (scanSignal.IsEnabled)
+			{
+				units.Add(
+					new ComUnit_ScanSignal(
+						client,
+						scanSignal,
+						_timeProvider));
+			}
+		}
+
+		if (options.LimitVerify.IsEnabled)
+		{
+			units.Add(
+				new ComUnit_LimitVerify(
 					client,
-					scanSignal,
+					options.LimitVerify,
 					_timeProvider));
 		}
 
-		units.AddRange(
-			PlcCommunicationUnitRegistration.CreateLimitVerify(
-				client,
-				options.LimitVerify,
-				_timeProvider));
 		foreach (var compInstall in options.CompInstalls)
 		{
-			units.AddRange(
-				PlcCommunicationUnitRegistration.CreateCompInstall(
-					client,
-					compInstall,
-					_timeProvider));
+			if (compInstall.IsEnabled)
+			{
+				units.Add(
+					new ComUnit_CompInstall(
+						client,
+						compInstall,
+						_timeProvider));
+			}
 		}
 
-		units.AddRange(
-			PlcCommunicationUnitRegistration.CreateObtainProcPar(
-				client,
-				options.ObtainProcPar));
+		if (options.ObtainProcPar.IsEnabled)
+		{
+			units.Add(
+				new ComUnit_ObtainProcPar(
+					client,
+					options.ObtainProcPar));
+		}
+
 		return units;
 	}
 
@@ -147,23 +169,34 @@ public sealed class PlcRuntimeFactory
 		var units = new List<IPlcCommunicationUnit>(8);
 		foreach (var readMData in options.ReadMDatas)
 		{
-			units.AddRange(
-				PlcCommunicationUnitRegistration.CreateReadMData(
+			if (readMData.IsEnabled)
+			{
+				units.Add(
+					new ComUnit_ReadMData(
+						client,
+						readMData,
+						_timeProvider));
+			}
+		}
+
+		if (options.CodeReplace.IsEnabled)
+		{
+			units.Add(
+				new ComUnit_CodeReplace(
 					client,
-					readMData,
+					options.CodeReplace,
 					_timeProvider));
 		}
 
-		units.AddRange(
-			PlcCommunicationUnitRegistration.CreateCodeReplace(
-				client,
-				options.CodeReplace,
-				_timeProvider));
-		units.AddRange(
-			PlcCommunicationUnitRegistration.CreateEquipState(
-				client,
-				options.EquipState,
-				_timeProvider));
+		if (options.EquipState.IsEnabled)
+		{
+			units.Add(
+				new ComUnit_EquipState(
+					client,
+					options.EquipState,
+					_timeProvider));
+		}
+
 		return units;
 	}
 

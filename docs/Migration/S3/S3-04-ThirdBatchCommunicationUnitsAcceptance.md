@@ -37,10 +37,10 @@
 
 | 内容 | 新实现 |
 | --- | --- |
-| `ComUnit_CompInstall` | `121.Plugins/02.Device/PLC/Plc/CommunicationUnits/ComUnit_CompInstall.cs` |
-| `ComUnit_ObtainProcPar` | `121.Plugins/02.Device/PLC/Plc/CommunicationUnits/ComUnit_ObtainProcPar.cs` |
-| 选项、注册入口 | `ComUnitOptions.cs`、`PlcCommunicationUnitRegistration.cs` |
-| 事件载荷 | `CommunicationUnitSignals.cs` |
+| `ComUnit_CompInstall` | `121.Plugins/02.Device/PLC/CommunicationUnits/ComUnit_CompInstall.cs` |
+| `ComUnit_ObtainProcPar` | `121.Plugins/02.Device/PLC/CommunicationUnits/ComUnit_ObtainProcPar.cs` |
+| 选项、运行装配 | `CommunicationUnits/ComUnitOptions.cs`、`Runtime/PlcRuntimeFactory.cs` |
+| 事件载荷 | `CommunicationUnits/CommunicationUnitSignals.cs` |
 | 真实快照测试数据 | `tests/121MES.Tests/LegacyPlcConfigurationSnapshot.cs` |
 | 单元专项测试 | `ComUnitCompInstallTests.cs`、`ComUnitObtainProcParTests.cs` |
 | 端口写队列测试 | `ThirdBatchCommunicationUnitPollingTests.cs` |

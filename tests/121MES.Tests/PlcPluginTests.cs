@@ -69,9 +69,118 @@ public sealed class PlcPluginTests
         Assert.Contains(
             context.InfoMessages,
             message => message.Contains(
-                "总实例：38",
+                "Signal 和 MES 运行端口装配完成",
                 StringComparison.Ordinal));
         Assert.Empty(context.ErrorMessages);
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task PlcPlugin_Start_AllowsIndependentInitialConnectionResults(
+        bool signalConnects,
+        bool mesConnects)
+    {
+        var configuration =
+            PlcPluginConfigurationTests.CreateFullConfiguration();
+        FakePlcClient? signalClient = null;
+        FakePlcClient? mesClient = null;
+        var clientFactory = new FakePlcClientFactory
+        {
+            ClientFactoryByPortName = portName =>
+            {
+                var isSignalPort = string.Equals(
+                    portName,
+                    configuration.SignalPort!.PortOptions.Name,
+                    StringComparison.Ordinal);
+                var shouldConnect = isSignalPort
+                        ? signalConnects
+                        : mesConnects;
+                var client = new FakePlcClient
+                {
+                    ReadHandler = static (_, _) =>
+                        Task.FromResult(
+                            new PlcReadResult(true, [0])),
+                    WriteHandler = static (_, _, _) =>
+                        Task.FromResult(true)
+                };
+                client.ConnectHandler = _ =>
+                {
+                    client.IsConnected = shouldConnect;
+                    return Task.FromResult(shouldConnect);
+                };
+                client.ReconnectHandler = _ =>
+                {
+                    client.IsConnected = shouldConnect;
+                    return Task.FromResult(shouldConnect);
+                };
+                if (isSignalPort)
+                {
+                    signalClient = client;
+                }
+                else
+                {
+                    mesClient = client;
+                }
+
+                return client;
+            }
+        };
+        var plugin = new PlcPlugin(clientFactory);
+        plugin.Initialize(CreateConfiguredContext(configuration));
+
+        await plugin.StartAsync(CancellationToken.None);
+
+        var portManager = Assert.IsType<PlcPortManager>(
+            plugin.PortManager);
+        var signalPort = portManager.GetPort(
+            configuration.SignalPort!.PortOptions.Name);
+        var mesPort = portManager.GetPort(
+            configuration.MesPort!.PortOptions.Name);
+        Assert.NotNull(signalClient);
+        Assert.NotNull(mesClient);
+        Assert.Equal(2, portManager.ActivePollingTaskCount);
+        await WaitUntilAsync(
+            () => signalConnects
+                || (signalClient.ReconnectCount >= 1
+                    && signalPort.State
+                        == PlcConnectionState.Disconnected));
+        await WaitUntilAsync(
+            () => mesConnects
+                || (mesClient.ReconnectCount >= 1
+                    && mesPort.State
+                        == PlcConnectionState.Disconnected));
+        Assert.Equal(
+            signalConnects
+                ? PlcConnectionState.Connected
+                : PlcConnectionState.Disconnected,
+            signalPort.State);
+        Assert.Equal(
+            mesConnects
+                ? PlcConnectionState.Connected
+                : PlcConnectionState.Disconnected,
+            mesPort.State);
+        if (signalConnects)
+        {
+            await WaitUntilAsync(
+                () => signalPort.ExecuteSuccessCount > 0);
+        }
+
+        if (mesConnects)
+        {
+            await WaitUntilAsync(
+                () => mesPort.ExecuteSuccessCount > 0);
+        }
+
+        await plugin.StopAsync();
+
+        Assert.Null(plugin.PortManager);
+        Assert.Equal(0, portManager.ActivePollingTaskCount);
+        Assert.All(
+            clientFactory.CreatedClients,
+            client => Assert.Equal(1, client.DisposeCount));
     }
 
     [Fact]
@@ -252,7 +361,7 @@ public sealed class PlcPluginTests
     }
 
     [Fact]
-    public async Task HostStart_WhenMesPortConnectionFails_RollsBackAndFaults()
+    public async Task HostStart_WhenMesPortConnectionFails_StartsPlugin()
     {
         var configuration =
             PlcPluginConfigurationTests.CreateFullConfiguration();
@@ -268,6 +377,8 @@ public sealed class PlcPluginTests
                 {
                     client.ConnectHandler = static _ =>
                         Task.FromResult(false);
+                    client.ReconnectHandler = static _ =>
+                        Task.FromResult(false);
                 }
 
                 return client;
@@ -280,14 +391,95 @@ public sealed class PlcPluginTests
 
         var started = await manager.StartPluginAsync(plugin.Id);
 
-        Assert.False(started);
+        Assert.True(started);
         Assert.Equal(
-            PluginStatus.Faulted,
+            PluginStatus.Running,
             manager.GetPluginStatus(plugin.Id));
-        Assert.Contains(
-            configuration.MesPort!.PortOptions.Name,
-            manager.GetPluginError(plugin.Id),
-            StringComparison.Ordinal);
+        var portManager = Assert.IsType<PlcPortManager>(
+            plugin.PortManager);
+        var signalPort = portManager.GetPort(
+            configuration.SignalPort!.PortOptions.Name);
+        var mesPort = portManager.GetPort(
+            configuration.MesPort!.PortOptions.Name);
+        await WaitUntilAsync(
+            () => mesPort.State
+                == PlcConnectionState.Disconnected);
+        Assert.Equal(PlcConnectionState.Connected, signalPort.State);
+        Assert.Equal(
+            PlcConnectionState.Disconnected,
+            mesPort.State);
+        Assert.Equal(2, portManager.ActivePollingTaskCount);
+        Assert.Equal(2, clientFactory.CreatedClients.Count);
+
+        Assert.True(await manager.StopPluginAsync(plugin.Id));
+        Assert.Equal(
+            PluginStatus.Stopped,
+            manager.GetPluginStatus(plugin.Id));
+        Assert.Null(plugin.PortManager);
+        Assert.Equal(0, portManager.ActivePollingTaskCount);
+        Assert.All(
+            clientFactory.CreatedClients,
+            client =>
+            {
+                Assert.True(client.DisconnectCount >= 1);
+                Assert.Equal(1, client.DisposeCount);
+            });
+    }
+
+    [Fact]
+    public async Task PlcPlugin_StartCancelled_DisposesPartialRuntime()
+    {
+        var configuration =
+            PlcPluginConfigurationTests.CreateFullConfiguration();
+        var mesConnectionEntered = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var clientFactory = new FakePlcClientFactory
+        {
+            ClientFactoryByPortName = portName =>
+            {
+                var client = new FakePlcClient
+                {
+                    ReadHandler = static (_, _) =>
+                        Task.FromResult(
+                            new PlcReadResult(true, [0])),
+                    WriteHandler = static (_, _, _) =>
+                        Task.FromResult(true)
+                };
+                if (string.Equals(
+                    portName,
+                    configuration.MesPort!.PortOptions.Name,
+                    StringComparison.Ordinal))
+                {
+                    client.ConnectHandler =
+                        async cancellationToken =>
+                        {
+                            mesConnectionEntered.TrySetResult();
+                            await Task.Delay(
+                                    Timeout.InfiniteTimeSpan,
+                                    cancellationToken)
+                                .ConfigureAwait(false);
+                            client.IsConnected = true;
+                            return true;
+                        };
+                }
+
+                return client;
+            }
+        };
+        var plugin = new PlcPlugin(clientFactory);
+        plugin.Initialize(CreateConfiguredContext(configuration));
+        using var startupCancellation =
+            new CancellationTokenSource();
+
+        var startTask = plugin.StartAsync(
+            startupCancellation.Token);
+        await mesConnectionEntered.Task
+            .WaitAsync(TimeSpan.FromSeconds(2));
+        await startupCancellation.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => startTask);
+
         Assert.Null(plugin.PortManager);
         Assert.Equal(2, clientFactory.CreatedClients.Count);
         Assert.All(
@@ -296,6 +488,7 @@ public sealed class PlcPluginTests
             {
                 Assert.True(client.DisconnectCount >= 1);
                 Assert.Equal(1, client.DisposeCount);
+                Assert.Equal(0, client.MessageSubscriberCount);
             });
     }
 
@@ -325,4 +518,21 @@ public sealed class PlcPluginTests
                     Task.FromResult(true)
             }
         };
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        var timeoutAt = DateTimeOffset.UtcNow
+            + TimeSpan.FromSeconds(2);
+        while (!condition())
+        {
+            if (DateTimeOffset.UtcNow >= timeoutAt)
+            {
+                throw new TimeoutException(
+                    "等待 PLC 插件连接状态稳定超时。");
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(10))
+                .ConfigureAwait(false);
+        }
+    }
 }

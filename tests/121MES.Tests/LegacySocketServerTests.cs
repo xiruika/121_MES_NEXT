@@ -28,7 +28,7 @@ public sealed class LegacySocketServerTests
         Assert.Equal("192.168.3.161", options.ListenIp);
         Assert.Equal(8080, options.Port);
         Assert.Equal(10, options.MaxClientNum);
-        Assert.True(options.EnableUnsafeBinaryFormatterSerialization);
+        Assert.False(options.EnableUnsafeBinaryFormatterSerialization);
     }
 
     [Fact]
@@ -157,6 +157,8 @@ public sealed class LegacySocketServerTests
     [Fact]
     public async Task StartAsync_ReturnsFalseWhenPortIsOccupied()
     {
+        var switchWasEnabled =
+            LegacyBinaryFormatterCompatibility.IsEnabled;
         var occupiedListener = new TcpListener(
             IPAddress.Loopback,
             port: 0);
@@ -177,6 +179,9 @@ public sealed class LegacySocketServerTests
                 message => message.Contains(
                     "Socket 服务端启动失败",
                     StringComparison.Ordinal));
+            Assert.Equal(
+                switchWasEnabled,
+                LegacyBinaryFormatterCompatibility.IsEnabled);
         }
         finally
         {
@@ -298,6 +303,82 @@ public sealed class LegacySocketServerTests
     }
 
     [Fact]
+    public async Task Stop_WhenSwitchWasHostEnabled_LeavesItEnabled()
+    {
+        var switchWasEnabled =
+            LegacyBinaryFormatterCompatibility.IsEnabled;
+        AppContext.SetSwitch(
+            LegacyBinaryFormatterCompatibility.SwitchName,
+            isEnabled: true);
+        var log = new RecordingLogService();
+        await using var service = new LegacySocketServerService(log);
+
+        try
+        {
+            Assert.True(await service.StartAsync(
+                CreateOptions(GetAvailablePort()),
+                CancellationToken.None));
+            Assert.True(
+                LegacyBinaryFormatterCompatibility.IsEnabled);
+
+            await service.StopAsync(CancellationToken.None);
+
+            Assert.True(
+                LegacyBinaryFormatterCompatibility.IsEnabled);
+        }
+        finally
+        {
+            AppContext.SetSwitch(
+                LegacyBinaryFormatterCompatibility.SwitchName,
+                switchWasEnabled);
+        }
+    }
+
+    [Fact]
+    public async Task Start_CancelledDuringRetry_ReleasesCompatibility()
+    {
+        var switchWasEnabled =
+            LegacyBinaryFormatterCompatibility.IsEnabled;
+        var occupiedListener = new TcpListener(
+            IPAddress.Loopback,
+            port: 0);
+        occupiedListener.Start();
+
+        try
+        {
+            var port =
+                ((IPEndPoint)occupiedListener.LocalEndpoint).Port;
+            var log = new RecordingLogService();
+            await using var service =
+                new LegacySocketServerService(log);
+            using var startupCancellation =
+                new CancellationTokenSource();
+
+            var startTask = service.StartAsync(
+                CreateOptions(port),
+                startupCancellation.Token);
+            await WaitUntilAsync(
+                () => LegacyBinaryFormatterCompatibility.IsEnabled
+                    || startTask.IsCompleted);
+            Assert.True(
+                LegacyBinaryFormatterCompatibility.IsEnabled);
+
+            await startupCancellation.CancelAsync();
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                () => startTask);
+            Assert.False(service.IsRunning);
+            Assert.Equal(
+                switchWasEnabled,
+                LegacyBinaryFormatterCompatibility.IsEnabled);
+        }
+        finally
+        {
+            occupiedListener.Stop();
+        }
+    }
+
+    [Fact]
     public async Task MultipleServers_KeepCompatibilityUntilLastServerStops()
     {
         var switchWasEnabled = LegacyBinaryFormatterCompatibility.IsEnabled;
@@ -322,7 +403,8 @@ public sealed class LegacySocketServerTests
     }
 
     [Fact]
-    public async Task Start_WhenCompatibilityIsDisabled_RejectsWithoutChangingSwitch()
+    public async Task
+        Start_WhenCompatibilityDefaultsToDisabled_RejectsWithoutChangingSwitch()
     {
         var switchWasEnabled = LegacyBinaryFormatterCompatibility.IsEnabled;
         var options = CreateOptions(GetAvailablePort());
@@ -331,8 +413,7 @@ public sealed class LegacySocketServerTests
             ListenIp = options.ListenIp,
             Port = options.Port,
             MaxClientNum = options.MaxClientNum,
-            ClientStatePollInterval = options.ClientStatePollInterval,
-            EnableUnsafeBinaryFormatterSerialization = false
+            ClientStatePollInterval = options.ClientStatePollInterval
         };
         var log = new RecordingLogService();
         await using var service = new LegacySocketServerService(log);
@@ -384,6 +465,8 @@ public sealed class LegacySocketServerTests
     [Fact]
     public async Task SocketPluginLifecycle_StopsSocketServer()
     {
+        var switchWasEnabled =
+            LegacyBinaryFormatterCompatibility.IsEnabled;
         var port = GetAvailablePort();
         var plugin = new SocketPluginType();
 
@@ -396,6 +479,9 @@ public sealed class LegacySocketServerTests
         await plugin.StopAsync();
 
         Assert.False(plugin.SocketServerService.IsRunning);
+        Assert.Equal(
+            switchWasEnabled,
+            LegacyBinaryFormatterCompatibility.IsEnabled);
     }
 
     [Fact]
@@ -453,6 +539,9 @@ public sealed class LegacySocketServerTests
             optionsType.GetProperty("Port")!.SetValue(
                 options,
                 GetAvailablePort());
+            optionsType.GetProperty(
+                    "EnableUnsafeBinaryFormatterSerialization")!
+                .SetValue(options, true);
 
             var startMethod = pluginType.GetMethod(
                 "StartSocketServerAsync",
@@ -511,8 +600,26 @@ public sealed class LegacySocketServerTests
             ListenIp = "127.0.0.1",
             Port = port,
             MaxClientNum = 10,
-            ClientStatePollInterval = TimeSpan.FromMilliseconds(20)
+            ClientStatePollInterval = TimeSpan.FromMilliseconds(20),
+            EnableUnsafeBinaryFormatterSerialization = true
         };
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        var timeoutAt = DateTimeOffset.UtcNow
+            + TimeSpan.FromSeconds(2);
+        while (!condition())
+        {
+            if (DateTimeOffset.UtcNow >= timeoutAt)
+            {
+                throw new TimeoutException(
+                    "等待 Socket 兼容开关状态变化超时。");
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(10))
+                .ConfigureAwait(false);
+        }
+    }
 
     private static int GetAvailablePort()
     {

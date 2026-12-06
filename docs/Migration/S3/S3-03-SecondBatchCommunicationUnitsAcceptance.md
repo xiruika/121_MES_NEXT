@@ -33,12 +33,12 @@
 
 | 单元 | 新实现 |
 | --- | --- |
-| `ComUnit_LimitVerify` | `121.Plugins/02.Device/PLC/Plc/CommunicationUnits/ComUnit_LimitVerify.cs` |
-| `ComUnit_EquipState` | `121.Plugins/02.Device/PLC/Plc/CommunicationUnits/ComUnit_EquipState.cs` |
-| `ComUnit_ReadMData` | `121.Plugins/02.Device/PLC/Plc/CommunicationUnits/ComUnit_ReadMData.cs` |
-| 旧枚举与转换模型 | `121.Plugins/02.Device/PLC/Plc/CommunicationUnits/ReadMDataData.cs` |
-| 事件载荷 | `121.Plugins/02.Device/PLC/Plc/CommunicationUnits/CommunicationUnitSignals.cs` |
-| 注册助手 | `121.Plugins/02.Device/PLC/Plc/CommunicationUnits/PlcCommunicationUnitRegistration.cs` |
+| `ComUnit_LimitVerify` | `121.Plugins/02.Device/PLC/CommunicationUnits/ComUnit_LimitVerify.cs` |
+| `ComUnit_EquipState` | `121.Plugins/02.Device/PLC/CommunicationUnits/ComUnit_EquipState.cs` |
+| `ComUnit_ReadMData` | `121.Plugins/02.Device/PLC/CommunicationUnits/ComUnit_ReadMData.cs` |
+| 旧枚举与转换模型 | `121.Plugins/02.Device/PLC/CommunicationUnits/ReadMDataData.cs` |
+| 事件载荷 | `121.Plugins/02.Device/PLC/CommunicationUnits/CommunicationUnitSignals.cs` |
+| 运行装配 | `121.Plugins/02.Device/PLC/Runtime/PlcRuntimeFactory.cs` |
 
 所有单元继续使用旧 `AddrInfo`，没有把 `LabelList`、地址类型、分段信息或复合读写
 拆成字符串再重建。

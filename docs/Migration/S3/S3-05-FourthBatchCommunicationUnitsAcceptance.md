@@ -38,11 +38,11 @@ CompRemoval 完成代码能力迁移，但真实旧配置中实例数均为 0，
 
 | 内容 | 新实现 |
 | --- | --- |
-| `CodeReplace` | `121.Plugins/02.Device/PLC/Plc/CommunicationUnits/ComUnit_CodeReplace.cs` |
-| `UnloadReport` | `121.Plugins/02.Device/PLC/Plc/CommunicationUnits/ComUnit_UnloadReport.cs` |
-| `CompRemoval` | `121.Plugins/02.Device/PLC/Plc/CommunicationUnits/ComUnit_CompRemoval.cs` |
-| 选项和注册入口 | `ComUnitOptions.cs`、`PlcCommunicationUnitRegistration.cs` |
-| CodeReplace 事件载荷 | `CommunicationUnitSignals.cs` |
+| `CodeReplace` | `121.Plugins/02.Device/PLC/CommunicationUnits/ComUnit_CodeReplace.cs` |
+| `UnloadReport` | `121.Plugins/02.Device/PLC/CommunicationUnits/ComUnit_UnloadReport.cs` |
+| `CompRemoval` | `121.Plugins/02.Device/PLC/CommunicationUnits/ComUnit_CompRemoval.cs` |
+| 选项和运行装配 | `CommunicationUnits/ComUnitOptions.cs`、`Runtime/PlcRuntimeFactory.cs` |
+| CodeReplace 事件载荷 | `CommunicationUnits/CommunicationUnitSignals.cs` |
 | 旧配置快照测试 | `LegacyPlcConfigurationSnapshot.cs` |
 | 专项测试 | `ComUnitCodeReplaceTests.cs`、`ComUnitUnloadReportTests.cs`、`ComUnitCompRemovalTests.cs` |
 

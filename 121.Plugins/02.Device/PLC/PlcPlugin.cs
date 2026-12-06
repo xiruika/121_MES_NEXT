@@ -113,16 +113,10 @@ public sealed class PlcPlugin : IPlugin
             }
 
             portManager = GetOrCreatePortManager(configuration);
-            var unitCounts = ValidateAssembledRuntime(
-                portManager,
-                configuration);
             await portManager.StartAsync(cancellationToken)
                 .ConfigureAwait(false);
             LogInfo(
-                "PLC 插件已启动；"
-                + $"Signal 实例：{unitCounts.Signal}; "
-                + $"MES 实例：{unitCounts.Mes}; "
-                + $"总实例：{unitCounts.Total}。");
+                "PLC 插件已启动；Signal 和 MES 运行端口装配完成。");
         }
         catch (Exception exception)
         {
@@ -227,128 +221,6 @@ public sealed class PlcPlugin : IPlugin
                 }
             }
         }
-    }
-
-    private static (int Signal, int Mes, int Total)
-        ValidateAssembledRuntime(
-            PlcPortManager portManager,
-            PlcPluginOptions configuration)
-    {
-        var portCount = portManager.GetStates().Count;
-        if (portCount != 2)
-        {
-            throw new InvalidOperationException(
-                "PLC 运行装配要求 Signal 和 MES 两个端口，"
-                + $"实际注册 {portCount} 个。");
-        }
-
-        var signalOptions = configuration.SignalPort
-            ?? throw new InvalidOperationException(
-                "PLC 配置缺少 SignalPort。");
-        var mesOptions = configuration.MesPort
-            ?? throw new InvalidOperationException(
-                "PLC 配置缺少 MesPort。");
-        var signalPort = portManager.GetPort(
-            signalOptions.PortOptions.Name);
-        var mesPort = portManager.GetPort(
-            mesOptions.PortOptions.Name);
-
-        if (signalPort.Kind != PlcPortKind.Signal)
-        {
-            throw new InvalidOperationException(
-                $"PLC 端口 '{signalPort.Name}' 的类型不是 Signal。");
-        }
-
-        if (mesPort.Kind != PlcPortKind.Mes)
-        {
-            throw new InvalidOperationException(
-                $"PLC 端口 '{mesPort.Name}' 的类型不是 MES。");
-        }
-
-        var expectedSignalCount =
-            CountEnabledSignalUnits(signalOptions);
-        var expectedMesCount =
-            CountEnabledMesUnits(mesOptions);
-        var actualSignalCount = signalPort.CommunicationUnits.Count;
-        var actualMesCount = mesPort.CommunicationUnits.Count;
-        if (actualSignalCount != expectedSignalCount)
-        {
-            throw new InvalidOperationException(
-                $"PLC Signal 端口通讯单元数量错误："
-                + $"期望 {expectedSignalCount}，"
-                + $"实际 {actualSignalCount}。");
-        }
-
-        if (actualMesCount != expectedMesCount)
-        {
-            throw new InvalidOperationException(
-                $"PLC MES 端口通讯单元数量错误："
-                + $"期望 {expectedMesCount}，"
-                + $"实际 {actualMesCount}。");
-        }
-
-        var allUnits = signalPort.CommunicationUnits
-            .Concat(mesPort.CommunicationUnits)
-            .ToArray();
-        var unitKeys = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var unit in allUnits)
-        {
-            if (!unitKeys.Add(unit.Key))
-            {
-                throw new InvalidOperationException(
-                    $"PLC 运行装配存在重复通讯单元 Key：'{unit.Key}'。");
-            }
-        }
-
-        return (
-            actualSignalCount,
-            actualMesCount,
-            actualSignalCount + actualMesCount);
-    }
-
-    private static int CountEnabledSignalUnits(
-        PlcSignalPortOptions options)
-    {
-        var count = options.ScanSignals.Count(unit => unit.IsEnabled)
-            + options.CompInstalls.Count(unit => unit.IsEnabled);
-        if (options.HeartBeat.IsEnabled)
-        {
-            count++;
-        }
-
-        if (options.AcqSignal.IsEnabled)
-        {
-            count++;
-        }
-
-        if (options.LimitVerify.IsEnabled)
-        {
-            count++;
-        }
-
-        if (options.ObtainProcPar.IsEnabled)
-        {
-            count++;
-        }
-
-        return count;
-    }
-
-    private static int CountEnabledMesUnits(
-        PlcMesPortOptions options)
-    {
-        var count = options.ReadMDatas.Count(unit => unit.IsEnabled);
-        if (options.CodeReplace.IsEnabled)
-        {
-            count++;
-        }
-
-        if (options.EquipState.IsEnabled)
-        {
-            count++;
-        }
-
-        return count;
     }
 
     private PlcPluginOptions GetOrLoadConfiguration()

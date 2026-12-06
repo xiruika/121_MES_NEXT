@@ -151,7 +151,7 @@ public sealed class PlcConfigurationServiceTests
     }
 
     [Fact]
-    public void Load_HeartbeatDisabled_DoesNotCreateHeartbeatUnit()
+    public async Task Load_HeartbeatDisabled_RuntimeExcludesHeartbeatUnit()
     {
         var configuration =
             PlcPluginConfigurationTests.CreateFullConfiguration(
@@ -159,19 +159,23 @@ public sealed class PlcConfigurationServiceTests
         var json = PlcConfigurationJson.Serialize(configuration);
 
         var loaded = CreateService(json).Load();
+        var clientFactory = new FakePlcClientFactory();
+        await using var portManager =
+            new PlcRuntimeFactory(
+                    clientFactory,
+                    new RecordingLogService())
+                .Create(loaded);
         var signalPort =
             Assert.IsType<PlcSignalPortOptions>(
                 loaded.SignalPort);
-        var client = new FakePlcClient();
-        var units =
-            PlcCommunicationUnitRegistration.CreateHeartBeat(
-                client,
-                signalPort.HeartBeat);
+        var units = portManager
+            .GetPort(signalPort.PortOptions.Name)
+            .CommunicationUnits;
 
         Assert.False(signalPort.HeartBeat.IsEnabled);
-        Assert.Empty(units);
-        Assert.Equal(0, client.ReadCount);
-        Assert.Equal(0, client.WriteCount);
+        Assert.DoesNotContain(
+            units,
+            unit => unit is ComUnit_HeartBeat);
     }
 
     [Fact]
